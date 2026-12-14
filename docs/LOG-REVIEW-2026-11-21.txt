@@ -1,0 +1,218 @@
+BÁO CÁO RÀ SOÁT LOG VÀ ĐƯỜNG GỬI NHIỆT ĐỘ NGÀY 21/11/2026
+
+Kết luận
+
+Hệ thống vẫn có sự cố truyền dữ liệu thật. Các thay đổi phục hồi chưa xử lý
+được tác nhân làm đường truyền gián đoạn; đồng thời thời hạn ACK và HTTP
+dự phòng khiến một số lượt đã lưu dữ liệu vẫn bị ESP báo thất bại. Backend
+còn các lỗi xử lý đã tái hiện được bằng kiểm thử. Vì vậy không thể kết luận
+“đã ổn” chỉ vì biên dịch hoặc kiểm thử qua.
+
+Phạm vi rà soát gồm log người dùng, firmware đo/gửi/retry/phục hồi/bộ đệm,
+MQTT broker, HTTP/MQTT ingest, SQL receipt/commit, thông báo WebSocket,
+trạng thái dữ liệu và scheduler cảnh báo. Không thay mã production, nạp
+firmware, khởi động lại dịch vụ hoặc thay cấu hình mạng trong lần rà soát này.
+
+1. Những gì đã xác nhận từ đúng phiên lỗi
+
+Log người dùng có 330 dòng, từ +624 đến +1028 giây, gồm 205 dòng nhiệt độ.
+Có 14 lượt upload báo lỗi: 9 timeout mở TCP, 3 timeout PUBACK và 2 timeout
+phản hồi HTTP. Chúng liên quan 6 sequence: 305, 377, 448, 464, 483, 501.
+Cùng đợt có 9 WARN MQTT và 31 dòng lỗi SDK. Những dòng này thường mô tả
+các bước của cùng một sự cố, không phải từng lỗi độc lập. Log thành công
+được lấy mẫu theo phút nên không tính tỷ lệ thất bại từ số dòng này.
+
+Thiết bị de04b987-8036-4a1f-87c1-dd9396e97e9f được SQL xác nhận đang gửi
+firmware 1.4.9, MQTT qua Wi-Fi, IP 192.168.1.16, chu kỳ báo cáo 5 giây.
+Boot ID trong đoạn người dùng gửi là 51240c29fc5310e79bb8be6386887ef5.
+102 class production biên dịch từ mã hiện tại trùng byte với JAR hiện có.
+
+Mẫu 377:
+- ESP báo broker_ack_timeout sau 4.001 ms tại +764 giây.
+- Lượt retry nhận ACK 200 tại +766 giây; reused=1, pubackMs=4.196.
+- Backend ghi đúng request ID ...-377 lúc 13:16:02.481, code=200,
+  storeMs=51, totalMs=52, ACK đã đưa vào Paho.
+- SQL có receipt completed=true, accepted_live=true cho mẫu này.
+Đây là một lượt hết thời hạn xác nhận rồi thành công muộn. Không thể gọi
+nó là mất dữ liệu. Độ trễ PUBACK không do SQL xử lý mất 4 giây: PUBACK ở
+chặng ESP tới broker tách biệt với việc ghi SQL và ACK ứng dụng.
+
+Mẫu 464:
+- ESP báo timeout HTTP/TCP ở các lượt +936, +939, +946 và +956 giây.
+- SQL vẫn có receipt completed=true, accepted_live=true: sampledAt
+  13:18:53.040, receivedAt 13:19:04.584 (UTC+7).
+Đã có dữ liệu được nhận dù ESP báo lỗi; chưa ghép được request HTTP cụ thể
+đã tạo receipt vì log ingest nhanh ở DEBUG và receipt không lưu request ID.
+Không kết luận cả bốn lượt thất bại hoặc cả bốn lượt đã thành công.
+
+Các mẫu 305, 448, 483 và 501 chưa có receipt tại lần truy vấn đối chiếu.
+Điều này không chứng minh bộ đệm đã mất: bộ đệm chỉ giữ một điểm mỗi phút,
+không bảo đảm lưu mọi mẫu đo hoặc mọi lần gửi trực tiếp.
+
+2. Đợt sau là mất liên lạc thật, không chỉ ACK chậm
+
+Tại +906 và +912 giây, mẫu 448 không có PUBACK. Tiếp theo SDK không gửi
+được dữ liệu retransmit, không gửi được ping và đóng phiên MQTT. Broker
+ghi phiên ESP bị ngắt vì exceeded timeout lúc 13:18:37. Nhiều kết nối sau
+đó chỉ tới bước mở kết nối rồi hết hạn hoặc đóng trước khi hoàn tất TLS.
+ESP đồng thời không nhận được phản hồi HTTP hoặc không mở được TCP.
+
+Broker Docker vẫn hoạt động, restarts=0 và OOMKilled=false khi kiểm tra.
+Vì HTTP cũng gặp lỗi và PUBACK thuộc broker, không thể quy toàn bộ đợt
+này cho Java, SQL hoặc tác vụ WebSocket.
+
+Khoanh vùng hiện tại: đường truyền/phiên kết nối từ ESP qua Wi-Fi, AP,
+Windows và đường vào broker Docker. Chưa phân định chính xác thành phần
+nào làm mất/chậm gói vì không có bắt gói đồng bộ hai đầu của chính đợt này.
+RSSI -56 đến -66 dBm không chứng minh đường IP vẫn thông suốt.
+
+Backend mở cảnh báo mất liên lạc lúc 13:20:06.007, đóng đợt lúc
+13:21:44.332 khi có dữ liệu trực tiếp trở lại. Broker nhận lại kết nối ESP
+lúc 13:20:48. Việc broker đã kết nối lại không đồng nghĩa có mẫu live mới
+được xác nhận ngay. Những lần ngắt sau đó còn xuất hiện trong broker log;
+không coi một lần phục hồi là bằng chứng đã hết lỗi.
+
+3. Vì sao bản hiện tại có thể báo lỗi nhiều và phục hồi chậm
+
+A. Thời hạn ACK 4 giây đã tạo lỗi báo sớm có bằng chứng.
+TelemetryHealth.h đặt MQTT_LIVE_ACK_MS=4000. Mẫu 377 nhận PUBACK ở
+4.196 ms, vượt ngưỡng khoảng 196 ms. Retry giữ đúng mẫu và tái sử dụng ACK
+là đúng; nhãn “upload failed” chưa phân biệt hết hạn chờ với bị từ chối hoặc
+không lưu được. Chỉ tăng thời hạn không chữa được đợt mất đường truyền thật.
+
+B. HTTP dự phòng có thời hạn ngắn và cùng phụ thuộc đường mạng đang lỗi.
+CloudTelemetry.h:30-32, 462-466 đặt TCP=1.500 ms, phản hồi=2.500 ms,
+ghi=350 ms. Đây là cấu hình dự phòng, khác HTTP chính TCP=5.000 ms và
+phản hồi=20.000 ms. Log 1.503/2.593/2.716 ms khớp cấu hình này.
+SDK config có CONFIG_LWIP_TCP_RTO_TIME=3000: ngân sách TCP 1,5 giây
+không chờ tới một chu kỳ RTO ban đầu 3 giây nếu cần truyền lại SYN.
+Hai timeout phản hồi có TCP thành công 215/91 ms và firstByteMs=0:
+đã mở được kết nối nhưng ESP chưa thấy byte phản hồi trước thời hạn.
+
+Dự phòng MQTT sang HTTP vẫn dùng cùng ESP, Wi-Fi và máy Windows. Nó có
+ích khi chỉ broker hoặc MQTT lỗi; không tạo đường mạng độc lập khi LAN
+đang gián đoạn. Ngân sách ngắn làm đường dự phòng dễ báo lỗi khi mạng
+chậm; chưa có bắt gói để chứng minh từng timeout là do mất SYN.
+
+C. Nhiều cơ chế phục hồi đang cùng hoạt động.
+TelemetryMqtt.h:201-204 cấu hình keepalive 15 giây, network timeout
+6 giây, tự nối lại sau 3 giây. CloudTelemetry còn tái tạo client theo
+15/30/60/tối đa 120 giây, fallback sau 25 giây, và nối lại Wi-Fi khi đủ
+điều kiện mất liên lạc. Đoạn log có tái tạo tại +933, +954, +991 giây.
+Những bước này sinh thêm TLS/TCP/SDK log trong cùng một đợt lỗi, đồng thời
+phải mất thời gian mở phiên lại. Chưa có bằng chứng đủ để khẳng định chúng
+là tác nhân ban đầu làm hỏng mạng; chúng cũng chưa khôi phục được đợt này
+trước khi đoạn người dùng gửi kết thúc.
+
+Tại +968, code chủ động gọi WiFi.reconnect(); ngay đó có reason=8
+(ASSOC_LEAVE), sau đó kết nối lại +973. Với chuỗi này, không dùng reason=8
+làm bằng chứng router tự đuổi ESP. Kết nối lại Wi-Fi vẫn chưa khôi phục
+upload trong phần log còn lại.
+
+D. Backoff làm chậm phát hiện khi đường mạng đã phục hồi.
+CloudTelemetry.h:1097-1099 tăng chờ từ 2 lên tối đa 60 giây. Tại +1011
+đã chờ 32 giây. Nhánh bỏ mẫu cũ sau 25 giây chỉ được chạy khi đến lượt
+gửi; nó không tự đánh thức backoff. Vì vậy “mẫu được thay sau 25 giây”
+không có nghĩa cứ 25 giây có một lượt kiểm tra đường truyền mới.
+
+E. Giới hạn chờ MQTT 4 giây chưa phải giới hạn tổng thời gian lời gọi.
+TelemetryMqtt.h:345-361 dùng esp_mqtt_client_publish() trực tiếp cho live,
+trước vòng chờ ACK. Lời gọi SDK này có thể chặn trong network timeout
+6 giây hoặc chờ khóa của client. Kiểm tra until=started+timeoutMs diễn ra
+sau lời gọi đó, nên không chặn được phần thời gian đã tiêu thụ. Đây là rủi
+ro có thể kiểm chứng từ mã/API, chưa phải nguyên nhân của mẫu 377 vì lượt
+đó callMs chỉ 2 ms. Cần đo riêng callMs và thời gian stop/start trong lỗi.
+
+4. Backend còn lỗi thật đã tái hiện, cần xử lý riêng
+
+- MqttTelemetry.java:108-110: JSON null được giải mã thành message=null;
+  message.requestId() ném NullPointerException ngoài catch giải mã.
+  Paho đóng client khi callback ném Exception. cleanSession=false có thể
+  khiến gói QoS lỗi được gửi lại. Chưa thấy payload null trong đợt thực tế.
+- TelemetryService.java:87 và TelemetryHub.java:35-40: HTTP ACK còn phải
+  chờ listener AFTER_COMMIT đồng bộ, gồm thông báo WebSocket và đánh giá
+  cảnh báo. SQL có thể đã commit nhưng response HTTP chưa trả. Kiểm thử
+  xác nhận receipt hoàn tất ở kết nối SQL khác khi response vẫn đang chờ.
+- MqttTelemetry.java:168-181: hàng đợi thông báo 128 mục khi đầy sẽ lặp
+  offer(250 ms) không có tổng thời hạn. Callback MQTT có thể bị giữ lâu;
+  totalMs được ghi trước bước chờ này nên chưa phản ánh toàn bộ thời gian.
+- Scheduler cảnh báo mất liên lạc dùng chung một thread với heartbeat
+  WebSocket và dọn dữ liệu. Một tác vụ chậm có thể trì hoãn phát hiện.
+- DeviceConnection dựa lastSeenAt: mẫu đo từ 25 giây trước vẫn có thể làm
+  nhãn liên lạc FRESH khi vừa được nhận. FE có kiểm tra tuổi số đo riêng;
+  cần trình bày rõ tuổi số đo và thời điểm liên lạc để tránh hiểu nhầm.
+
+Các kiểm thử hiện có đã tái hiện các hành vi này. Chưa có bằng chứng queue
+đầy, JSON null hoặc scheduler bị giữ trong chính đợt +906 trở đi. Các lỗi
+này có thể làm ACK/cảnh báo kém bền, nhưng không trực tiếp giải thích việc
+ESP thiếu PUBACK từ broker hoặc không mở được TCP.
+
+ACK backend queued=true chỉ xác nhận đã đưa vào thư viện Paho, chưa chứng
+minh ACK đã tới broker hoặc ESP. deliveryComplete hiện không ghi request ID.
+Đây là khoảng trống đo lường cần sửa trước khi quy hết độ trễ cho một phía.
+
+5. Có gián đoạn backend quanh đầu đoạn log
+
+Broker ghi backend disconnect lúc 13:10:52. Backend mới PID 20004 khởi
+động 13:13:34 và sẵn sàng HTTP lúc 13:13:54; phiên backend mới vào broker
+lúc 13:13:53. Log backend có gói live cũ 216/229 bị code 400 sau khởi động.
+Các timeout đầu đoạn phù hợp với khoảng dịch vụ đang gián đoạn/khởi động,
+nhưng log Serial không có timestamp máy chủ để ghép chính xác từng lượt.
+Không dùng phần này làm bằng chứng mọi lỗi là firmware mới gây ra. Đợt
+13:18 trở đi xảy ra sau khi backend đã hoạt động và cần phân tích riêng.
+
+6. Những kết luận log không hỗ trợ
+
+- Không thấy lỗi đọc DS18B20, brownout, panic hoặc watchdog reset trong
+  đoạn người dùng gửi. Nhiệt độ liên tục không chứng minh mạng khỏe.
+- Heap hiện tại hồi từ 47.932 lên trên 93.000 byte sau khi phiên MQTT đổi
+  trạng thái; stack watermark giữ 1.888 byte. min heap 27.296 là đáy từ
+  boot, không phải heap hiện còn. Chưa có bằng chứng OOM hoặc rò bộ nhớ
+  tiến triển trong 404 giây này; không suy ra ổn định dài hạn.
+- tls=32774 tương ứng 0x8006, ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT trong
+  SDK cài tại máy. verify=0 không cho thấy lỗi xác minh chứng chỉ ở các
+  lượt đó. Không sửa CA/mật khẩu theo phỏng đoán từ mã timeout này.
+- errno=119 là EINPROGRESS của toolchain ESP, không phải HTTP 119 hay
+  bằng chứng host unreachable. NetworkClient giữ errno khi select timeout.
+- Broker “session taken over” nghĩa client ID mới thay phiên cũ; có thể do
+  phiên cũ chưa được dọn khi ESP tái kết nối. Không đủ kết luận có ESP bị
+  sao chép danh tính. Khi kiểm tra chỉ thấy một Java production PID 20004.
+- Không có chuỗi thử nghiệm trước/sau cùng điều kiện để định lượng mỗi
+  lần cập nhật làm tỷ lệ lỗi tăng bao nhiêu. Workspace không có lịch sử
+  Git để khôi phục chính xác mọi thay đổi qua từng bản. Tuy nhiên các điểm
+  yếu hiện tại nêu trên có bằng chứng cụ thể và vẫn cần sửa.
+
+7. Thứ tự xử lý đề xuất
+
+1) Đo đồng bộ ESP, broker, API và bắt gói đúng lúc tái diễn, tách chặng ESP
+   tới broker, broker tới API và ACK quay lại. Giữ cùng cấu hình trong phép
+   thử để xác định tác nhân mất đường truyền; ghi rõ thời điểm deploy/restart.
+2) Sửa biên callback MQTT đối với payload lỗi; đưa thông báo HTTP/MQTT
+   sang outbox bền sau commit, tránh callback hoặc response chờ queue/socket.
+3) Hợp nhất lịch phục hồi, bổ sung đo thời gian thao tác SDK; điều chỉnh
+   thời hạn dự phòng theo độ trễ và RTO thực đo. Phân biệt ACK chưa tới hạn,
+   ACK muộn, server từ chối và lỗi kết nối. Không chỉ tăng timeout toàn cục.
+4) Cô lập lịch phát hiện mất liên lạc; thể hiện tuổi số đo riêng với tuổi
+   liên lạc. Giữ timestamp/identity gốc và receipt chống trùng khi retry.
+5) Kiểm tra mất broker, mất API, mất LAN và phục hồi trên bo thật; chạy dài
+   trước khi khẳng định đã khắc phục. Unit test không thay thế thử radio.
+
+8. Kiểm chứng và bằng chứng lưu
+
+- Backend chạy lại: 89 test, 0 failure/error/skipped, BUILD SUCCESS.
+  Bao gồm test tái hiện lỗi; PASS không có nghĩa các lỗi đã được sửa.
+- Giao diện: 67 test trong 6 file PASS.
+- Python: 12 test PASS.
+- Chính sách firmware: static_assert biên dịch bằng Xtensa C++17 với
+  -Wall -Wextra -Werror PASS. Không nạp vào ESP.
+- SQL test dùng H2 MSSQL mode; truy vấn đối chiếu receipt dùng SQL Server
+  thật ở chế độ chỉ đọc. Không cố tình gửi gói lỗi vào broker production.
+- Bằng chứng: .build/log-review-2026-11-21-evidence.json,
+  .build/log-review-2026-11-21-broker.txt,
+  .build/log-review-2026-11-21-receipts.json,
+  .build/log-review-2026-11-21-backend-tests.log,
+  .build/log-review-2026-11-21-frontend-tests.log.
+
+Tài liệu API đối chiếu
+https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32/api-reference/protocols/mqtt.html
+https://eclipse.dev/paho/files/javadoc/org/eclipse/paho/client/mqttv3/MqttCallback.html

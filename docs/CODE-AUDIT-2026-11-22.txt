@@ -1,0 +1,249 @@
+RÀ SOÁT CODE ĐƯỜNG GỬI DỮ LIỆU — 22/11/2026
+
+KẾT LUẬN
+Có lỗi điều phối trong firmware 1.5.5 đang chạy, có thể làm bước phục hồi
+tự chồng lệnh và làm HTTP dự phòng chậm theo MQTT. Vì vậy chưa có cơ sở
+quy nguyên nhân chung cho chất lượng đường truyền. Điểm rõ nhất là thời
+gian dừng MQTT bị trừ vào thời gian chờ kết nối Wi-Fi, trong khi code lại
+không có trạng thái Connecting để chặn lệnh tiếp theo.
+
+Các lỗi này chưa chứng minh được nguyên nhân khởi phát mọi timeout TCP.
+Hai giờ đầu phiên VAN HOA đã có lỗi MQTT/HTTP trước khi có Wi-Fi action.
+Cần sửa các lỗi code có bằng chứng rồi kiểm chứng lại toàn bộ đường gửi;
+không gọi bản mới là đã sửa triệt để chỉ vì build/test pass hoặc vài mẫu ACK.
+
+1. PHẠM VI VÀ TÍNH ĐÚNG PHIÊN BẢN
+- Đã đối chiếu SHA256 sáu header nghiệp vụ với manifest nguồn firmware
+  1.5.5 đã nạp: cả sáu khớp. Không đánh giá nhầm một bản nguồn khác.
+- Rà luồng cảm biến/queue → mẫu pending → MQTT/HTTP → ACK → phục hồi,
+  archive/backfill, event Wi-Fi, mã Arduino core 3.3.12 cài tại máy.
+- Rà phía máy chủ: MQTT subscriber/ACK, HTTP diagnostics/security,
+  transaction/receipt/SQL, outbox/WebSocket và script chuyển broker LAN.
+- Log đối chiếu cố định: 12:09:04.318 đến trước 14:25:00 trên VAN HOA.
+- Đây là rà soát, tái hiện logic và kiểm thử cục bộ; chưa sửa code chạy thật,
+  chưa nạp firmware, chưa thay router, mật khẩu, RSC hoặc restart dịch vụ.
+
+2. PHÁT HIỆN R1 — P1: PHỤC HỒI WI-FI GỌI CONNECT CHỒNG LÊN NHAU
+Vị trí:
+  ESP32_OLED_Test/TelemetryHealth.h:50–64
+  ESP32_OLED_Test/CloudTelemetry.h:853–861
+  ESP32_OLED_Test/TelemetryWifi.h:44,57–60,129–132
+
+Cơ chế:
+- WifiRecovery.poll() ấn định nextConnect = now + 10 giây ngay khi QUYẾT
+  ĐỊNH hành động, chưa phải lúc thực thi lệnh nối Wi-Fi.
+- CloudTelemetry sau đó gọi mqtt.stop(), rồi mới wifi.execute().
+- mqtt.stop() có thể chặn nhiều giây. Đồng hồ nextConnect vẫn chạy.
+- Session.connect() đặt stage=Idle trước esp_wifi_connect(). Không có
+  trạng thái Connecting để giữ quyền sở hữu cho đến CONNECTED/GOT_IP,
+  DISCONNECTED hoặc hết thời hạn của chính lần kết nối đó.
+- Hệ quả: policy được hỏi lại khi một lần bắt tay còn đang chạy và cho
+  phép gọi connect thêm lần nữa. CONNECT_WAIT_MS=10000 không đảm bảo
+  lần kết nối thực tế được chờ đủ 10 giây.
+
+Bằng chứng log cụ thể:
+  14:18:31.652: client stopped; stopMs=8469
+  14:18:31.774: step=connect sdk=ESP_OK
+  14:18:33.268: wifi:sta is connecting, return error
+  14:18:33.282: step=connect sdk=ESP_ERR_WIFI_CONN(0x3007)
+Hai lần gọi cách nhau chỉ 1.508 giây. Một cặp tương tự xuất hiện lúc
+14:21:02.876 và 14:21:05.184, cách nhau 2.308 giây.
+
+Tái hiện:
+Đã dùng chính TelemetryHealth.h hiện tại, giữ thứ tự coordinator trong
+CloudTelemetry.h, chèn thời gian teardown đo được 8469 ms. Compiler
+chứng minh policy cho hành động mới sau chỉ 1531 ms kể từ lúc execute
+có thể bắt đầu. Sai biệt nhỏ với log thực là thời gian xử lý event/UART.
+Đây là tái hiện thời gian/chính sách, không phải chạy SDK giả làm Wi-Fi thật.
+
+Hướng sửa:
+- Tính thời hạn từ lúc lệnh nối thực sự được chấp nhận, sau teardown.
+- Thêm Connecting và theo dõi event kết thúc tương ứng; coi SDK báo đang
+  nối là lần đang chạy, không phát lệnh/tiêu ngân sách recovery thêm.
+- Gắn generation cho thao tác để không dùng event cũ kết thúc thao tác mới.
+- Kiểm thử với teardown 0/5/8.469 giây và event đến muộn, không chỉ poll()
+  theo những mốc lý tưởng.
+
+3. PHÁT HIỆN R2 — P1: MQTT CHẶN CẢ ĐƯỜNG HTTP DỰ PHÒNG
+Vị trí:
+  ESP32_OLED_Test/TelemetryMqtt.h:225–228,370
+  ESP32_OLED_Test/CloudTelemetry.h:934–958,1080–1095
+
+Cơ chế:
+- Session.stop() gọi esp_mqtt_client_destroy() đồng bộ trong chính tác vụ
+  gửi dữ liệu. Trong lúc đó tác vụ không thể gửi HTTP hay chạy state machine.
+- Nhánh dừng/tạo MQTT nằm trước lần gửi live, kể cả lúc HTTP đang dự phòng.
+- deferMqttMaintenance chỉ bảo vệ khoảng ưu tiên đặc biệt sau một ACK của
+  mẫu già. Nó không bảo vệ mọi mẫu live HTTP vừa đến hạn.
+- enqueue() cũng đi qua mutex nội bộ SDK. Hạn chờ 4 giây của send() không
+  bao trùm một thao tác SDK vốn đã chặn; deadline chỉ được kiểm tra sau đó.
+
+Bằng chứng log:
+- 47 lần dừng client trong cửa sổ; 41 lần mất ít nhất 1 giây.
+- Lớn nhất 8469 ms; tổng thời gian ghi nhận trong thao tác dừng là 183761 ms.
+  Đây là tổng thời gian tác vụ bị chiếm bởi teardown, không được cộng thêm
+  vào tổng downtime để tránh đếm trùng các khoảng lỗi.
+- Nhiều lần khoảng 5 giây, dù code đặt mục tiêu gửi live mỗi 5 giây.
+
+Hướng sửa:
+Tách quyền sở hữu/vòng đời MQTT khỏi lịch gửi HTTP live, trao đổi qua queue
+và state machine có handshake dừng; không destroy client từ nhiều task và
+không chuyển thao tác blocking sang callback MQTT. Mỗi vòng maintenance
+phải có ngân sách rõ ràng và nhường mẫu live đến hạn. Theo dõi tổng thời
+gian enqueue/destroy để nghiệm thu cả latency SDK, không chỉ thời gian ACK.
+
+R2 giải thích vì sao thêm HTTP fallback chưa bảo đảm cải thiện: đường
+dự phòng hiện còn phải chờ dọn đường chính. Chưa chứng minh R2 là nguyên
+nhân của mọi kết nối TCP thất bại sau khi HTTP đã thực sự bắt đầu.
+
+4. PHÁT HIỆN R3 — P2: PROBE MQTT ĐƯỢC CHẠY TRƯỚC LIVE ĐÃ ĐẾN HẠN
+Vị trí:
+  ESP32_OLED_Test/TelemetryHealth.h:310–311
+  ESP32_OLED_Test/CloudTelemetry.h:959–974
+  tools/test_telemetry_health.cpp:137–141
+
+canProbeBeforeLive() có nhánh ngoại lệ: nếu probe quá hạn 5 giây thì vẫn
+trả true dù nextLive đã đến hạn. Coordinator thực hiện probeMqtt(1200),
+rồi continue, trước nhánh gửi live. Timeout probe cộng thêm vào độ trễ
+HTTP. Khi SDK có mutex contention, thời gian thực có thể dài hơn ngân sách.
+
+Đã tái hiện bằng policy thật với live đến hạn tại 100000 ms và probe quá
+hạn 5 giây. Test cũ tại dòng 141 thậm chí YÊU CẦU hành vi ưu tiên probe
+khi live đến hạn. Vì vậy pass test đó không chứng minh đúng ưu tiên live.
+
+Đây là lỗi/chọn ưu tiên bất lợi cho mục tiêu live; chưa đối chiếu được
+từng lần probe quá hạn trong log vì log hiện không ghi đầy đủ bắt đầu/kết
+thúc mọi probe. Không dùng R3 để kết luận nguyên nhân mọi TCP timeout.
+
+Hướng sửa: dành slot probe sau ACK live, chỉ chạy khi còn đủ slack/ngân
+sách; nếu mẫu live đã đến hạn thì xử lý live trước. Vẫn cần bảo đảm probe
+không bị bỏ đói để MQTT có thể phục hồi, bằng lịch điều khiển riêng rõ ràng.
+
+5. PHÁT HIỆN R4 — P2: ACK SAI BỊ HIỂU NHẦM THÀNH MẠNG IM LẶNG
+Vị trí:
+  ESP32_OLED_Test/CloudTelemetry.h:546–548,1098–1106
+
+Sau HTTP 200, matchesAck() có thể đổi response.code thành -4. trackHttp()
+được gọi SAU đó và bỏ qua mọi code <=0. MqttRecovery không ghi nhận được
+rằng host đã trả HTTP, nên pathSilent() có thể kích hoạt reset Wi-Fi.
+
+reportRequest() có chuyển -4 thành 200 cho Recovery kiểu cũ, nhưng
+autoMqtt lại quyết định pathSilent bằng MqttRecovery, không dùng trạng
+thái Recovery đó. Comment “invalid ACK must not trigger a Wi-Fi reset”
+vì thế chưa đúng cho đường auto MQTT/HTTP hiện tại.
+
+Đã tái hiện bằng lambda trackHttp trích nguyên văn và policy đang chạy.
+Đồng thời kiểm tra thứ tự thật của đoạn gọi. Tuy nhiên cửa sổ log đang
+xét có 0 DELIVERY code=-4: R4 là lỗi tiềm ẩn, không gán nó cho đợt outage
+14:19–14:23 đã quan sát.
+
+Hướng sửa: giữ raw HTTP status/transport response độc lập với kết quả
+kiểm tra ACK. Host có trả lời thì cập nhật bằng chứng reachability;
+chỉ ACK đúng mẫu mới đánh dấu dữ liệu delivered/fresh.
+
+6. PHÁT HIỆN R5 — P2: GIẢ ĐỊNH CHỈ MỘT BÊN NỐI WI-FI CHƯA HOÀN TOÀN ĐÚNG
+Vị trí:
+  ESP32_OLED_Test/TelemetryWifi.h:89
+  Arduino core 3.3.12/libraries/WiFi/src/STA.cpp:113–174
+
+Firmware gọi WiFi.setAutoReconnect(false) và ghi “worker owns recovery”.
+Trong core đang cài, handler vẫn có nhánh first_connect retry một lần
+không phụ thuộc getAutoReconnect(). Vì vậy false không có nghĩa mọi
+lần nối chỉ do worker khởi phát. Đây là đường thực thi trong SDK đã đọc,
+chưa có dấu event đủ chi tiết để gán một lần lỗi cụ thể cho cuộc đua này.
+
+Hướng sửa: state machine ứng dụng phải chấp nhận/nhận diện lần nối do
+core tạo ra và chờ kết quả, thay vì dựa riêng vào cờ autoReconnect.
+Không sửa thẳng thư viện SDK để che lỗi trước khi có test tương thích.
+
+7. CÁC ĐIỂM PHÍA MÁY CHỦ VÀ TRIỂN KHAI
+- MqttTelemetry gọi transaction ghi SQL trước khi tạo application ACK.
+  TelemetryService dùng TransactionTemplate, receipt và outbox cùng
+  transaction. Đường SQL hiện tại không chờ Telegram/WebSocket trước ACK.
+  Không tìm thấy lỗi ACK trước commit trong đường SQL đang chạy.
+- MQTT receive xử lý đồng bộ trong callback Paho: nếu SQL bị chặn, callback
+  có thể bị chặn theo. Thời gian đo bắt đầu lúc receive() được gọi, không
+  bao gồm chờ callback/dispatch trước đó. Không dùng số 287 ms để loại
+  trừ tuyệt đối mọi hàng đợi phần mềm phía máy chủ.
+- HTTP diagnostics chạy trước security filter nghiệp vụ; vẫn không đo
+  từ lúc gói tin chạm card mạng/Tomcat nhận kết nối. “Backend xử lý nhanh”
+  chỉ có nghĩa đoạn đã được instrument nhanh, không chứng minh toàn bộ
+  máy chủ/stack mạng luôn nhanh.
+- setup-mqtt.ps1 ghi server key/cert và credential volume trước khi Compose
+  thành công; .env chỉ ghi sau. Lỗi giữa chừng có thể để cấu hình và cert
+  không đồng bộ. Watcher mới có retry, nhưng script chưa có rollback giao
+  dịch. Điều này liên quan lỗi đổi mạng trước đó; log không cho thấy script
+  chạy lại trong cửa sổ VAN HOA 12:09–14:25.
+- Test-LocalMqttBroker chỉ mở TCP rồi đóng. Các EOF TLS định kỳ trên broker
+  có thể là probe do chính code sinh ra, không phải cứ thấy EOF là ESP lỗi CA.
+- watcher-status của tiến trình cha giữ IP khởi tạo; job con đã rebind IP
+  mới. Đây là dữ liệu chẩn đoán dễ gây hiểu nhầm, không phải broker vẫn bind
+  IP cũ. Nên thống nhất một trạng thái runtime lấy từ job đang điều khiển.
+
+8. NHỮNG NGHI VẤN ĐÃ KIỂM TRA NHƯNG CHƯA KẾT LUẬN LÀ LỖI
+- ACK fragment dùng topic ở fragment đầu, các fragment sau được kiểm tra
+  offset/length/id; không coi topic rỗng ở fragment tiếp theo là lỗi.
+- PUBACK có cache xử lý trường hợp callback đến trước khi enqueue trả id.
+  Không tìm được bằng chứng race đó làm mất toàn bộ ACK trong cửa sổ này.
+- ArduinoJson thực tế là 7.4.3. Không áp giả định zero-copy của bản thư viện
+  cũ để kết luận buffer ACK hiện bị sửa hỏng sau deserialize.
+- Identity/secret/CA được giữ; kiểm tra ACK theo device/boot/sequence/time
+  vẫn cần thiết. Không bỏ kiểm tra ACK để làm log bớt lỗi.
+- Flash chỉ lưu một điểm/phút là thiết kế có giới hạn, không phải hàng
+  đợi bền vững cho toàn bộ mẫu 5 giây. Gửi bù 135/135 phút đã được xác minh.
+- Các lỗi timeout có cả trước khi firmware bắt đầu Wi-Fi recovery, nên
+  R1/R5 không giải thích được toàn bộ sự cố khởi phát.
+
+9. KIỂM THỬ ĐÃ THỰC HIỆN
+- 98 backend test: pass, 0 failure/error/skip, build riêng trong .build.
+  Profile test dùng H2 MODE=MSSQLServer và mock; đây không phải kiểm thử
+  SQL Server thật + broker TLS + ESP cùng chạy qua Wi-Fi.
+- Hai suite C++ policy cũ: compile pass bằng toolchain Xtensa, C++17,
+  -Wall -Wextra -Werror. Không chạy MQTT/Wi-Fi SDK thật.
+- Ba characterization R1/R3/R4: compile pass với policy/header đang nạp.
+  Khi đổi sang ba invariant mong muốn, compiler báo đúng ba assertion
+  thất bại. Đây là bằng chứng hành vi hiện tại trái yêu cầu được kiểm tra,
+  không phải tuyên bố bản sửa đã pass test.
+- Chưa thực hiện soak test trên một bản sửa mới vì chưa sửa/nạp bản mới.
+
+10. VÌ SAO CÁC VÒNG FIX TRƯỚC CHƯA CHO CẢI THIỆN ỔN ĐỊNH
+- Nhiều thay đổi bảo vệ tính đúng dữ liệu và thêm đường tự phục hồi:
+  receipt/outbox, ACK identity, HTTP fallback, recreate MQTT, restart STA,
+  reboot một lần. Chúng không tự loại bỏ độ trễ SDK và lỗi phối hợp.
+- Thêm nhiều cơ chế phục hồi vào cùng worker làm tương tác thời gian phức
+  tạp hơn. R1 là ví dụ deadline đúng ở unit policy nhưng sai khi ghép với
+  thao tác stop có thời gian thực.
+- Bộ test cũ thiếu test ghép coordinator + SDK latency + event muộn.
+  Có test còn đóng đinh một lựa chọn ưu tiên bất lợi như R3.
+- Log queued ACK/backend commit chứng minh các giai đoạn riêng lẻ, không
+  chứng minh ESP nhận ACK đúng hạn. Những lần xác minh ngắn không thay
+  thế được nghiệm thu lỗi gián đoạn sau nhiều giờ.
+- Thiếu sót của các vòng trước là chưa kiểm chứng đầy đủ tương tác này;
+  không nên tiếp tục kết luận do mạng chỉ từ timeout, cũng không nên hứa
+  đã tìm một nguyên nhân duy nhất khi chưa giải thích được lỗi khởi phát.
+
+11. THỨ TỰ SỬA ĐỀ XUẤT TỪ KẾT QUẢ RÀ SOÁT
+1) Sửa R1 và quyền sở hữu Connecting/event; deadline tính từ thực thi.
+2) Sửa R2/R3: tách vòng đời MQTT và ưu tiên mẫu HTTP live đến hạn, có
+   ngân sách riêng cho probe/maintenance; không thêm reset để bù độ chậm.
+3) Sửa R4: tách reachability, HTTP status và validated delivery ACK.
+4) Thêm test điều phối với teardown 8.469 s, ACK muộn, connect đang chạy,
+   probe quá hạn, HTTP ACK sai; giữ các kiểm tra chống mất/nhầm mẫu.
+5) Sau khi candidate pass, so sánh cùng VAN HOA/cùng phần cứng, cố định
+   firmware và dịch vụ từng lượt. Đo tuổi mẫu/ACK gap/số can thiệp Wi-Fi,
+   không đánh giá thành công bằng số dòng WARN giảm hay vài mẫu ACK.
+
+Tệp tái hiện và kết quả:
+  .build/code-audit-2026-11-22/source-integrity.json
+  .build/code-audit-2026-11-22/generate_reproductions.py
+  .build/code-audit-2026-11-22/policy-reproductions.cpp
+  .build/code-audit-2026-11-22/reproduction-manifest.json
+  .build/code-audit-2026-11-22/unmet-invariants.log
+  .build/code-audit-2026-11-22/code-log-correlation.json
+  .build/code-audit-2026-11-22/verification.json
+  .build/code-audit-2026-11-22/backend-tests.log
+
+Tài liệu hợp đồng SDK đã đối chiếu:
+  https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/protocols/mqtt.html
+  (Kết luận về code đang chạy dựa thêm trên header/nguồn SDK cài tại máy;
+  không áp mặc định mọi chi tiết của nhánh tài liệu mới nhất cho binary này.)

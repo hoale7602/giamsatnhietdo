@@ -1,0 +1,135 @@
+ĐÁNH GIÁ ESP 1.5.7 VÀ API — 28/11/2026, GIỜ VIỆT NAM
+
+KẾT LUẬN
+Chưa đạt production cho giám sát live với tiêu chí phục hồi <=30 giây
+đã dùng ở lần đánh giá trước. Lưu lịch sử từng phút hoạt động tốt trong
+cửa sổ này, nhưng luồng live mất liên lạc nhiều phút và firmware phải
+chủ động reboot 4 lần. Chưa xác định được thành phần gây lỗi ban đầu.
+
+PHẠM VI VÀ PHƯƠNG PHÁP
+Đọc toàn bộ attachment f89e50fe-9cb6-40b3-835d-2a0050f6cd09,
+83.798 dòng; không có LOG_BEGIN/LOG_END replay. Có 5 boot ID, bản 1.5.7
+được ghi ở 4 lần khởi động mới. Thiết bị de04b987-8036-4a1f-87c1-dd9396e97e9f.
+Mốc sampledAt hợp lệ: 27/11 07:42:27.846 đến 28/11 10:11:17.001,
+khoảng 26,48 giờ; DELIVERY cuối còn tiếp tục khoảng 20 giây sau mốc này.
+Đọc log API gốc logs/temperature-monitor.log và các bản nén theo ngày;
+không dùng backend/logs cũ làm bằng chứng hiện tại. SQL truy vấn chỉ đọc
+bằng Windows Authentication, đối chiếu receipt, history và pending outbox.
+Không sửa/nạp firmware, không restart dịch vụ, không gửi số đo giả.
+
+ESP VÀ DỮ LIỆU LƯU
+- 19.129 dòng DELIVERY: 18.238 code=200, 636 code=-6 pending,
+  143 code=-1, 62 code=-3, 50 code=-2. Đây là các quan sát DELIVERY;
+  pending polling không đồng nghĩa mỗi dòng là một lần publish mới.
+- 18.440 sample ID đã thử, 18.238 có ACK thành công trong file,
+  202 không thấy ACK thành công. Không dùng tỷ lệ này làm uptime/SLA.
+- 18.238/18.238 sample ID có ACK 200 đều có SQL receipt completed.
+- Trong 202 ID không thấy ACK 200: 67 có receipt completed tại snapshot;
+  135 không có receipt. Không gọi 135 ID là mất toàn bộ dữ liệu cảm biến:
+  đây là các ID live cụ thể, trong khi flash chỉ giữ một điểm/phút.
+- Có 198 dòng chứa thông báo live hết hạn/superseded. Khi đó mẫu live
+  cũ được thay bằng mẫu mới, không bảo đảm lưu mọi mẫu thô 2 giây hoặc
+  mọi bản tin live 5 giây.
+- Lịch sử đủ 1.588/1.588 phút trọn vẹn từ 27/11 07:43 đến hết
+  28/11 10:10, theo sampled_at; chỉ tính hàng đã nhận trước
+  28/11 10:11:17.001. Không thiếu phút trong phạm vi kiểm tra.
+- Không có outbox pending tại snapshot SQL. Snapshot không chứng minh
+  outbox chưa từng chậm hoặc bị khóa trong suốt cửa sổ.
+
+GIÁN ĐOẠN LIVE ĐO BẰNG SQL received_at
+18 khoảng giữa receipt completed/accepted_live liên tiếp >30 giây;
+6 khoảng >120 giây. Sáu khoảng lớn nhất:
+  27/11 08:33:14.460–08:37:25.729: 251,269 giây; đổi boot.
+  27/11 17:05:30.742–17:08:07.607: 156,865 giây; cùng boot.
+  27/11 17:19:24.140–17:24:13.985: 289,845 giây; đổi boot.
+  27/11 21:33:15.868–21:37:46.909: 271,041 giây; cùng boot.
+  27/11 21:40:57.175–21:45:06.107: 248,932 giây; đổi boot.
+  28/11 08:59:41.196–09:03:55.711: 254,515 giây; đổi boot.
+Đây là khoảng không có receipt live mới, không phải phép đo RTT hay
+thời gian ACK tới ESP. Phân tích theo từng boot riêng lẻ sẽ bỏ sót các
+khoảng qua reboot; vì vậy lấy SQL received_at để đánh giá toàn cửa sổ.
+
+Bốn lần reset đều có dòng RECOVERY trước SW_CPU_RESET:
+  uptime 4588: không có fresh ACK 242 giây;
+  uptime 31569: 242 giây;
+  uptime 15690: 240 giây;
+  uptime 40729: 245 giây.
+Firmware ghi rõ đã thử phục hồi STA hai lần rồi ESP.restart(). Đây là
+reboot có chủ đích của policy, không có bằng chứng crash/brownout từ
+các reset này. Không có cơ sở coi reboot là đã xử lý nguồn gây mất mạng.
+
+ĐỘ TRỄ VÀ BỘ NHỚ ESP
+MQTT thành công: ms P50=717, P95=1200, P99 khoảng 2,38 giây;
+HTTP thành công: ms P50=254, P95=4301, P99 khoảng 6,23 giây.
+Chỉ là phân phối các DELIVERY thành công, không bao gồm timeout hoặc
+phần thời gian mất liên lạc; không dùng để che giấu gián đoạn dài.
+ageMs MQTT có P95=2909 ms; HTTP P95=8359 ms. ageMs là số đo firmware
+ghi lại, không coi chênh sampled_at/received_at hai đồng hồ là RTT.
+
+Các HEALTH có free heap thấp nhất 14.880 byte, minimum-ever thấp nhất
+4.280 byte, largest-block thấp nhất 6.644 byte, stackFree thấp nhất
+2.308 theo đơn vị firmware đang log. Heap thường quay lại khoảng
+43–45 KB. Dư địa lúc thấp cần kiểm tra khi TLS/reconnect; các giá trị
+này tự chúng chưa chứng minh memory leak, OOM hoặc nguyên nhân reset.
+
+API
+Trong cửa sổ timestamp trên có 1.574 dòng timestamp: 1.515 INFO,
+59 WARN, không thấy ERROR. Có 1.519 dòng timing MQTT, đều code=200,
+queued=true, ackQueueMs tối đa 0. totalMs của nhóm được log:
+P50=138 ms, P95=289 ms, P99=907 ms, max=3718 ms.
+
+Mã MqttTelemetry.receive() chỉ ghi INFO một mẫu/phút, đồng thời WARN
+cho xử lý >=500 ms hoặc lỗi. Vì vậy 1.519 dòng không phải toàn bộ
+request và các percentile này không phải percentile toàn bộ traffic.
+queued=true chỉ là ACK đã vào hàng đợi gửi; ngay cả broker-delivered
+cũng không chứng minh ESP đã nhận application ACK.
+
+API có 6 đợt cảnh báo no accepted telemetry 120 giây rồi đóng khi dữ
+liệu quay lại, phù hợp các khoảng SQL lớn. Cơ chế cảnh báo hoạt động,
+nhưng phát hiện sau 120 giây không đáp ứng yêu cầu phát hiện <=30 giây
+nếu production yêu cầu mức đó; cần thống nhất yêu cầu riêng.
+
+Không thể kết luận API/SQL hoàn toàn vô can:
+- 27/11 17:00:24: HTTP 200, totalMs=2500, SQL_RECEIPT_LOOKUP=2273 ms.
+- 17:12:21: HTTP 200, totalMs=3693, SQL_OUTBOX=3390 ms.
+- 17:12:21.205: Telemetry event delayed, CannotAcquireLockException.
+- MQTT storage chậm nhất 3718 ms lúc 17:15:23.903.
+- Có 6 HTTP 400 SAMPLE_TOO_OLD; đây là từ chối mẫu quá tuổi, không phải
+  bằng chứng API chết. Cần kiểm tra retry/expiry và thời gian khi phục hồi.
+
+API vẫn phục vụ ở lần kiểm tra hiện tại: 10/10 GET không xác thực đến
+/api/ingest/status trên localhost trả 401 đúng dự kiến, 0–16 ms theo
+bộ đo; chỉ xác nhận HTTP reachability, không phải thử ghi telemetry,
+tải nhiều ESP hay đường vô tuyến. Không lấy được snapshot broker mới
+vì docker không nằm trong PATH; không dùng trạng thái broker ở báo cáo
+cũ làm bằng chứng cho hôm nay.
+
+ƯU TIÊN TRƯỚC PRODUCTION
+1. Điều tra đường TCP/TLS/ACK xuyên ESP–AP–máy chủ bằng capture đồng
+   thời với Serial và broker. 67 mẫu lưu nhưng không có ACK ở ESP là
+   bằng chứng cần theo cả chiều trả ACK. Phân lập AP/đường mạng và bo
+   bằng các phép thử đối chứng; chưa đủ dữ liệu quy lỗi cho linh kiện.
+2. Đo phục hồi như một ngân sách tổng. Hiện policy reboot sau khoảng
+   240 giây và các đợt live mất 249–290 giây; không đạt <=30 giây.
+   HTTP fallback cũng có connect/status timeout, nên tăng retry hoặc
+   ép chuyển HTTP đơn thuần chưa đủ bằng chứng sẽ giải quyết.
+3. Điều tra lock/outbox và truy vấn receipt chậm trên SQL Server thật.
+   MQTT callback đang gọi lưu SQL đồng bộ; đây là rủi ro khi tăng tải,
+   chưa được chứng minh là nguyên nhân duy nhất của mất live nhiều phút.
+4. Theo dõi heap và largest-block theo boot, trước/sau từng TLS handshake;
+   kiểm tra số lần cấp phát lỗi, dư địa TLS và heap có phục hồi sau nhiều
+   chu kỳ. Không chỉ nhìn free heap ở cuối phiên.
+5. Sau sửa, kiểm thử liên tục ít nhất 72 giờ với tải số ESP dự kiến và
+   thử mất Wi-Fi/broker/API có kiểm soát. Tiêu chí đề xuất: phục hồi
+   <=30 giây sau khi dependency sẵn sàng, không reboot ngoài bài thử,
+   không thiếu phút lịch sử, mọi ACK 200 khớp SQL commit, outbox thoát
+   backlog và không có xu hướng suy giảm bộ nhớ qua các chu kỳ.
+   Đây là cửa nghiệm thu đề xuất, không phải chứng nhận production.
+
+Ứng dụng lưu lịch sử phút: có kết quả tốt trong cửa sổ đã đo.
+Giám sát live/cảnh báo cần độ sẵn sàng cao: chưa đạt để chấp nhận production.
+Chưa đánh giá đầy đủ bảo mật, backup/restore, HA hay tải nhiều thiết bị.
+
+Bằng chứng tái kiểm tra: .build/log-review-2026-11-28/ chứa analyze.py,
+analysis.json, api-window.log, sql-receipts.json, sql-history.json,
+sql-outbox.json và http-probe.jsonl. Percentile dùng nearest rank.

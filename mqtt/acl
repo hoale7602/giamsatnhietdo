@@ -1,0 +1,6 @@
+pattern write thermolink/v1/devices/%u/telemetry
+pattern read thermolink/v1/devices/%u/ack
+
+user thermolink-backend
+topic read thermolink/v1/devices/+/telemetry
+topic write thermolink/v1/devices/+/ack

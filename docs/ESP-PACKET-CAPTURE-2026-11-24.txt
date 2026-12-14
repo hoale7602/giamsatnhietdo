@@ -1,0 +1,137 @@
+BẮT ĐƯỢC SỰ CỐ ESP VỚI LOG ĐỒNG THỜI HAI ĐẦU
+24/11/2026, giờ Việt Nam (UTC+7)
+
+KẾT QUẢ CHÍNH
+Đã theo dõi và bắt đúng đợt lỗi tự nhiên lúc khoảng 12:00–12:01:26,
+gồm MQTT broker_ack_timeout, HTTP response timeout, MQTT No PING_RESP,
+gửi lại qua HTTP rồi phục hồi MQTT. Không gây lỗi chủ động, không reset
+ESP, không restart API/broker, không đổi timeout hoặc cấu hình NIC.
+
+Phiên bắt gói: 11:43:20.074 đến khoảng 12:02:27; đã dừng và chuyển đổi
+xong lúc 12:02:30.909. Giữ cả phần trước lỗi và gần một phút sau khi
+MQTT phục hồi. COM5 đã được trả lại khi bộ ghi dừng.
+
+NGUYÊN NHÂN ĐƯỢC KHOANH VÙNG THÊM
+Đợt lỗi này có chậm/mất xác nhận ở tầng TCP/MQTT và request đến tầng
+xử lý nghiệp vụ quá muộn. Nó không phải một request bị SQL hoặc logic
+controller xử lý mất 45 giây: hai request đến muộn chỉ mất 78 và 83 ms
+trong IngestDiagnostics, và bị từ chối SAMPLE_TOO_OLD.
+
+Một kết nối HTTP cụ thể có SYN 12:00:24.424858, SYN-ACK của máy chủ
+12:00:24.425...; ESP hết hạn chờ lúc 12:00:29.444. Request có rid
+1d95de51-00000012 chỉ hoàn tất xử lý nghiệp vụ lúc 12:01:09.244,
+totalMs=83. Phần chậm nằm trước cửa sổ nghiệp vụ được instrument.
+
+Vẫn chưa được quy kết thành phần khởi phát cuối cùng. Các ranh giới
+chưa phân lập hết gồm socket/SDK ESP, AP/đường radio, phần dưới của
+card/driver Wi-Fi PC và TCP reassembly. Không gọi sự cố này là đã sửa.
+
+1. THIẾT BỊ VÀ CÁCH THU
+- Device de04b987-8036-4a1f-87c1-dd9396e97e9f, firmware 1.5.6.
+- Boot ID 4e1d273563df2c2f19f0b591144ae7eb; không thấy reboot trong
+  khoảng Serial được ghi. Serial bắt đầu khoảng 11:44:37 sau khi người
+  dùng đóng Serial Monitor; không gửi lệnh vào ESP, DTR/RTS đặt false.
+- ESP 192.168.1.16, máy chủ 192.168.1.10; MAC ESP 02:42:74:12:4A:EC.
+- PktMon tại mọi lớp mạng, snaplen 96 byte, file tối đa 64 MB; lọc TCP
+  8080/8883 giữa hai IP và MAC riêng của ESP để giữ ARP liên quan.
+- Hai MQTT subscriber thụ động trên loopback 8884: một quan sát telemetry
+  trước API, một quan sát application ACK. Client ID ngẫu nhiên riêng,
+  không thay phiên ESP/backend. Không xuất bản số đo hay probe giả.
+- GET /api/csrf tới localhost và IP LAN của chính máy chủ mỗi khoảng
+  2 giây; truy vấn chỉ đọc SQL mỗi khoảng 2 giây; sao chép log API mới.
+- Timestamp của Serial là lúc PC đọc được dòng UART, có thể trễ so với
+  thời điểm firmware ghi. Không dùng nó làm dấu thời gian phát RF tuyệt đối.
+
+2. CHẤT LƯỢNG VÀ SỐ LƯỢNG
+- Pcapng: 15.453 bản ghi gói, gồm 15.423 TCP và 30 ARP.
+  Nhiều gói là các appearance của cùng gói ở các lớp Windows.
+- Sau loại các appearance gần nhau theo header: khoảng 1.530 TCP.
+  Đây không phải số lần gửi mẫu hay số packet duy nhất tuyệt đối.
+- PktMon báo No events lost, packet drop count khi chuyển đổi bằng 0.
+  Điều đó không chứng minh không mất gói ngoài phạm vi điểm bắt.
+- Decoder giải được toàn bộ 15.453 bản ghi, không có bản ghi link bị bỏ.
+- Native ETL text có 3 Formatting Error 0x490 cho Event 0 ở lúc setup;
+  các lỗi này không phải TCP packet bị decoder bỏ.
+- Serial có 955 dòng, 218 DELIVERY: 203 code=200 (195 MQTT, 8 HTTP),
+  9 trạng thái pending -6, 3 lỗi MQTT -2, 3 HTTP response timeout -3.
+- Khoảng giữa hai ACK thành công lớn nhất: 31,377 giây, từ
+  12:00:05.653 đến 12:00:37.030. Đợt lỗi có các lần HTTP thành công xen
+  kẽ, không phải mất toàn bộ dữ liệu liên tục đến 12:01:26.
+- 216 ID live riêng biệt tới bộ quan sát MQTT đều thấy application
+  ACK 200. Trung vị observer-in -> ACK đầu tiên: 113,5 ms;
+  P95 254 ms, lớn nhất 528 ms. Đã loại ACK lặp khỏi phép tính này.
+- 1.156 GET readiness đều HTTP 200. Riêng 12:00:00–12:01:30 có 90
+  lần, không lỗi, thời gian lớn nhất 27,09 ms. Các request từ chính PC
+  không đi qua radio ESP và không thay thế kiểm thử ingest từ ESP.
+- 520 snapshot SQL không lỗi truy vấn. Điều này không tự chứng minh
+  mọi giao dịch ingest đều thành công.
+
+3. CHUỖI SỰ CỐ CÓ LOG HAI PHÍA
+12:00:05.653  ESP ACK MQTT thành công cho seq1072.
+12:00:14.277  Seq1074 pending sau 4005 ms; chưa có broker PUBACK.
+12:00:20.293  broker_ack_timeout; retry vẫn cùng ID/timestamp.
+12:00:22.658  SDK báo write timeout và lỗi resend data.
+12:00:24.391  Chuyển sang HTTP fallback.
+12:00:24.424  SYN ESP:61301 -> PC:8080.
+12:00:24.425  PC trả SYN-ACK gần như ngay lập tức.
+12:00:27.734  Broker ngắt phiên ESP: exceeded timeout.
+12:00:29.444  HTTP rid ...00000012 hết hạn chờ; tcpMs=45 ms.
+12:00:36.590  HTTP rid ...00000013 hết hạn; tcpMs=99 ms.
+12:00:36.842  Seq1074 hết hạn và bị thay thế.
+12:00:37.030  HTTP seq1087 thành công; request khác vẫn có thể đi qua.
+12:00:46.952  HTTP seq1090 timeout; retry sau đó thành công 12:00:49.226.
+12:00:52.240  API xử lý rid ...00000013: 400 SAMPLE_TOO_OLD,
+             totalMs=78. Request được xử lý sau khi ESP đã hết hạn.
+12:01:03.839  Seq1096 nhận ACK qua HTTP.
+12:01:04.699  MQTT No PING_RESP; seq1101 disconnected_before_puback.
+12:01:04.953  Cùng seq1101 nhận ACK qua HTTP.
+12:01:09.244  API xử lý rid ...00000012: 400 SAMPLE_TOO_OLD,
+             totalMs=83. Đây là request bắt đầu nối TCP từ 12:00:24.
+12:01:26.432  Seq1112 được MQTT ACK; firmware trở lại MQTT.
+12:02:27     Dừng ghi sau khi đã giữ thêm phần phục hồi ổn định.
+
+Seq1074 không xuất hiện ở subscriber quan sát telemetry MQTT trong phiên.
+Không diễn giải sự vắng mặt này thành bằng chứng tuyệt đối nó chưa từng
+tới bất kỳ bộ đệm nào; subscriber chỉ thấy publish broker phân phối.
+
+4. TCP VÀ CÁC LỚP WINDOWS
+- Có các packet cùng seq được phát lại cách nhau đáng kể, ví dụ
+  SYN-ACK PC:8080 -> ESP:61302 lúc 12:00:32.581 và 12:00:34.596.
+- MQTT ESP:61303 -> PC:8883 có đoạn cùng seq 3114449547, dài 31 byte,
+  xuất hiện 12:00:55.975, 12:00:58.777 và 12:01:04.692; đối chiếu với
+  SDK No PING_RESP lúc 12:01:04.699. TLS mã hóa nên không khẳng định
+  31 byte này là PINGREQ chỉ từ chiều dài.
+- Không thấy TCP zero window trong các header được giải.
+- Native PktMon metadata cho phép ghép appearance theo PktGroupId.
+  Với các group quan sát được qua nhiều lớp, chênh lệch timestamp lớn
+  nhất khoảng 0,187 ms. Không thấy group bị giữ hàng chục giây giữa các
+  filter NDIS đã quan sát. Điều này không đo được thời gian trước điểm
+  bắt ở adapter, TCP reassembly bên trong component hoặc đường radio.
+- Không thấy metadata TcpRecvSegCoalesceInfo khác 0 trong bản ghi;
+  không lấy điều đó để kết luận RSC đã tắt hoặc RSC là nguyên nhân.
+- Trace có khoảng trống sequence/không có toàn bộ segment payload trên
+  một số kết nối. Vì vậy không dùng sự vắng mặt của segment để kết luận
+  chắc chắn nó mất ở AP, ESP hay NIC. Cần giữ raw ETL để đối chiếu tiếp.
+
+5. KẾT LUẬN ĐÚNG PHẠM VI
+Đã bắt được lỗi thật và phần phục hồi với các mã mẫu/request ID khớp nhau.
+Ở lần này, bằng chứng nghiêng về truyền/nhận TCP và việc request đến muộn,
+không nghiêng về SQL/controller xử lý kéo dài. API vẫn phản hồi từ PC,
+broker/backend observer vẫn hoạt động trong khi đường ESP gặp lỗi.
+
+Chưa xác định được linh kiện/driver/nhánh SDK gây ra sự cố đầu tiên.
+Muốn chốt cần dấu vết socket send/recv phía ESP đồng thời trace này,
+hoặc một endpoint/đường mạng đối chứng độc lập. Chưa thay firmware,
+timeout, router, RSC, chứng chỉ hoặc cơ chế kiểm tra ACK để che lỗi.
+
+6. BẰNG CHỨNG VÀ DỌN DẸP
+Thư mục: .build/esp-packet-watch-2026-11-24/
+- esp-watch.etl, esp-watch.pcapng: bản gốc.
+- packet-events.txt: native PktMon metadata; packet-headers.jsonl:
+  header đã giải, không xuất body HTTP hoặc Authorization ra báo cáo.
+- serial.jsonl, mqtt.jsonl, http.jsonl, sql-snapshots.jsonl.
+- api-baseline.log, api-live.log, broker-window.log.
+- session-summary.json, correlation-summary.json,
+  component-transit-summary.json, capture-status.json, observer-status.json.
+Capture COMPLETED, stopped=true, converted=true, filtersRemoved=true.
+Observer STOPPED; COM5 đã đóng bởi bộ ghi và có thể dùng lại.

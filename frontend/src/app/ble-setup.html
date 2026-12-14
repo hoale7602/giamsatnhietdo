@@ -1,0 +1,173 @@
+<div class="page-heading bt-heading">
+  <div>
+    <h1>Cấu hình Bluetooth</h1>
+    <p class="muted">Quản lý kết nối và đường gửi số đo của ESP32</p>
+  </div>
+  <a mat-button routerLink="/admin/devices"><app-monitor-icon name="back"/> Danh sách ESP32</a>
+</div>
+
+<ng-template #feedback>
+  @if (error()) {<p class="bt-feedback bt-error" role="alert">{{error()}}</p>}
+  @if (message()) {<p class="bt-feedback" role="status">{{message()}}</p>}
+</ng-template>
+
+@if (unavailable) {<p class="bt-feedback bt-error" role="alert">{{unavailable}}</p>}
+@if (!dialogKind()) {<ng-container [ngTemplateOutlet]="feedback"/>}
+
+<div class="bt-workspace">
+  <section class="bt-panel bt-session" aria-labelledby="bt-session-title">
+    <header class="bt-session-head">
+      <span class="bt-session-icon"><app-monitor-icon name="bluetooth"/></span>
+      <div>
+        <h2 id="bt-session-title">{{connected() ? deviceName() : 'Phiên Bluetooth'}}</h2>
+        <p class="bt-status" [class.is-connected]="connected()">
+          <span aria-hidden="true"></span>{{connected() ? 'Đã xác thực' : 'Chưa kết nối ESP'}}
+        </p>
+      </div>
+      @if (connected()) {<button class="bt-disconnect" mat-button type="button" [disabled]="busy()" (click)="disconnect()">Ngắt Bluetooth</button>}
+    </header>
+
+    @if (connected() && current(); as s) {
+      @if (!s.ready) {<p class="bt-feedback" role="status">ESP đang khởi động. Chờ vài giây rồi chọn Đọc lại</p>}
+      <dl class="bt-settings">
+        <div class="bt-row">
+          <dt>Thiết bị đã ghép</dt>
+          <dd class="mono">{{s.deviceId || 'Chưa ghép với hệ thống'}}</dd>
+        </div>
+        <div class="bt-row">
+          <dt>Máy chủ API</dt>
+          <dd>
+            <span class="mono">{{s.apiUrl || 'Chưa cấu hình'}}</span>
+            <button mat-button type="button" [disabled]="busy() || !s.ready" (click)="openDialog('api')">{{s.mode === 'wifi' ? 'Sửa API và Wi-Fi' : 'Sửa API'}}</button>
+          </dd>
+        </div>
+        <div class="bt-row">
+          <dt>Wi-Fi</dt>
+          <dd>{{s.wifiType === 'peap' ? 'Enterprise' : 'Wi-Fi thông thường'}} · {{s.wifiConnected ? 'Đã kết nối' : 'Chưa kết nối'}}</dd>
+        </div>
+        @if (s.transportSupported) {
+          <div class="bt-row">
+            <dt>Đường gửi số đo</dt>
+            <dd>
+              <span>{{s.network === 'ethernet' ? 'Ethernet' : 'Wi-Fi'}} · {{s.transport === 'mqtt' ? 'MQTT' : 'HTTP'}}{{s.transportPending ? ' · Chờ thử MQTT sau khởi động' : ''}}</span>
+              <button mat-button type="button" [disabled]="busy() || !s.ready" (click)="openDialog('transport')">Sửa đường gửi</button>
+            </dd>
+          </div>
+        }
+      </dl>
+      <div class="bt-session-actions" role="group" aria-label="Thao tác phiên Bluetooth">
+        <button mat-flat-button type="button" [disabled]="busy() || !s.ready" (click)="finish()">Hoàn tất và khởi động lại</button>
+        <button mat-button type="button" [disabled]="busy()" (click)="read()"><app-monitor-icon name="refresh"/> Đọc lại</button>
+      </div>
+    } @else {
+      <div class="bt-empty">
+        <h3>Kết nối đến ESP32</h3>
+        <p>Chuẩn bị ESP, rồi dùng mã PoP trên OLED để xác thực.</p>
+        <button mat-flat-button type="button" [disabled]="busy() || !!unavailable" (click)="openDialog('connect')">Kết nối Bluetooth</button>
+      </div>
+    }
+  </section>
+
+  <aside class="bt-panel bt-guide" aria-labelledby="bt-guide-title">
+    <h2 id="bt-guide-title">Chuẩn bị trên ESP</h2>
+    <div class="bt-boot">
+      <span class="bt-key"><kbd>BOOT</kbd><b>5 giây</b></span>
+      <div><h3>Đổi API hoặc đường gửi</h3><p>Thả nút trước 10 giây để dùng Wi-Fi đã lưu</p></div>
+    </div>
+    <div class="bt-boot">
+      <span class="bt-key"><kbd>BOOT</kbd><b>10 giây</b></span>
+      <div><h3>Đổi Wi-Fi và API</h3><p>Giữ đủ 10 giây rồi thả để cấu hình mạng</p></div>
+    </div>
+    <p class="bt-guide-note">OLED hiển thị tên ESP và mã PoP. Chế độ BOOT 5 giây tự kết thúc sau 3 phút.</p>
+    <details class="bt-help"><summary>Yêu cầu trình duyệt</summary><p>Dùng Chrome hoặc Edge trên máy có Bluetooth. Mở trang qua localhost hoặc HTTPS và để ESP ở gần máy tính.</p></details>
+  </aside>
+</div>
+
+<ng-template #configuration>
+  @switch (dialogKind()) {
+    @case ('connect') {
+      <h2 mat-dialog-title id="ble-dialog-title">Kết nối Bluetooth</h2>
+      <form #connectForm="ngForm" (ngSubmit)="connect()">
+        <mat-dialog-content class="bt-dialog-content">
+          <p>Nhập 8 ký tự trên OLED, rồi chọn đúng tên ESP trong danh sách Bluetooth.</p>
+          <ng-container [ngTemplateOutlet]="feedback"/>
+          <mat-form-field appearance="outline">
+            <mat-label>Mã PoP trên OLED</mat-label>
+            <input matInput type="password" [(ngModel)]="pop" name="pop" autocomplete="off" maxlength="8" minlength="8" required>
+          </mat-form-field>
+        </mat-dialog-content>
+        <mat-dialog-actions align="end">
+          <button mat-button type="button" [disabled]="busy()" (click)="closeDialog()">Hủy</button>
+          <button mat-flat-button type="submit" [disabled]="busy() || !!unavailable || connectForm.invalid">{{busy() ? 'Đang kết nối…' : 'Chọn ESP'}}</button>
+        </mat-dialog-actions>
+      </form>
+    }
+    @case ('api') {
+      @if (current(); as s) {
+        <h2 mat-dialog-title id="ble-dialog-title">{{s.mode === 'wifi' ? 'Cài đặt API và Wi-Fi' : 'Cài đặt máy chủ API'}}</h2>
+        <form #configForm="ngForm" (ngSubmit)="save()">
+          <mat-dialog-content class="bt-dialog-content">
+            <ng-container [ngTemplateOutlet]="feedback"/>
+            <div class="bt-fields">
+              <mat-form-field appearance="outline"><mat-label>Địa chỉ API</mat-label><input matInput [(ngModel)]="apiUrl" name="apiUrl" placeholder="https://192.168.1.20:8443" autocomplete="off" maxlength="127" required></mat-form-field>
+              <mat-form-field appearance="outline"><mat-label>Mã ghép ESP (tùy chọn)</mat-label><input matInput type="password" [(ngModel)]="pairingCode" name="pairingCode" autocomplete="off" maxlength="16"></mat-form-field>
+            </div>
+            <p>Để trống mã ghép khi chỉ cập nhật địa chỉ API.</p>
+            @if (s.mode === 'wifi') {
+              <section class="bt-dialog-section" aria-label="Kết nối Wi-Fi">
+                <h3>Kết nối Wi-Fi</h3>
+                <div class="bt-fields">
+                  <mat-form-field appearance="outline"><mat-label>Loại mạng</mat-label><mat-select [(ngModel)]="wifiType" name="wifiType" (selectionChange)="changeWifiType($event.value)"><mat-option value="personal">Wi-Fi thông thường</mat-option><mat-option value="peap" [disabled]="!s.enterpriseSupported">Wi-Fi Enterprise · PEAP/MSCHAPV2</mat-option></mat-select></mat-form-field>
+                  <mat-form-field appearance="outline"><mat-label>Tên mạng Wi-Fi 2,4 GHz</mat-label><input matInput [(ngModel)]="ssid" name="ssid" autocomplete="off" required></mat-form-field>
+                </div>
+                @if (!s.enterpriseSupported) {<p>Wi-Fi Enterprise cần firmware 1.2.0 trở lên</p>}
+                @if (wifiType === 'personal') {
+                  <mat-form-field appearance="outline"><mat-label>Mật khẩu Wi-Fi</mat-label><input matInput type="password" [(ngModel)]="password" name="password" autocomplete="new-password"></mat-form-field>
+                  <p>Để trống mật khẩu nếu mạng mở.</p>
+                } @else {
+                  <div class="bt-fields">
+                    <mat-form-field appearance="outline"><mat-label>Tài khoản đăng nhập</mat-label><input matInput [(ngModel)]="enterpriseUsername" name="enterpriseUsername" autocomplete="off" required></mat-form-field>
+                    <mat-form-field appearance="outline"><mat-label>Mật khẩu tài khoản</mat-label><input matInput type="password" [(ngModel)]="enterprisePassword" name="enterprisePassword" autocomplete="new-password" required></mat-form-field>
+                    <mat-form-field appearance="outline"><mat-label>Tên miền máy chủ xác thực</mat-label><input matInput [(ngModel)]="enterpriseDomain" name="enterpriseDomain" autocomplete="off" maxlength="253" required></mat-form-field>
+                    <mat-form-field appearance="outline"><mat-label>Identity bên ngoài (tùy chọn)</mat-label><input matInput [(ngModel)]="enterpriseIdentity" name="enterpriseIdentity" autocomplete="off"></mat-form-field>
+                  </div>
+                  <p>ESP kiểm tra chứng chỉ bằng CA tích hợp và tên miền trên. Để trống identity để dùng tài khoản đăng nhập. Hoàn tất phiên sau khi lưu để ESP khởi động lại và thử kết nối.</p>
+                }
+              </section>
+            }
+          </mat-dialog-content>
+          <mat-dialog-actions align="end">
+            <button mat-button type="button" [disabled]="busy()" (click)="closeDialog()">Hủy</button>
+            <button mat-flat-button type="submit" [disabled]="busy() || !s.ready || configForm.invalid">{{busy() ? 'Đang lưu…' : 'Lưu cấu hình'}}</button>
+          </mat-dialog-actions>
+        </form>
+      }
+    }
+    @case ('transport') {
+      <h2 mat-dialog-title id="ble-dialog-title">Đường gửi số đo</h2>
+      <form (ngSubmit)="saveTransport()">
+        <mat-dialog-content class="bt-dialog-content">
+          <ng-container [ngTemplateOutlet]="feedback"/>
+          <div class="bt-fields">
+            <mat-form-field appearance="outline"><mat-label>Giao thức</mat-label><mat-select name="transport" [(ngModel)]="transport"><mat-option value="http">HTTP qua Wi-Fi</mat-option><mat-option value="mqtt">MQTT</mat-option></mat-select></mat-form-field>
+            @if (transport === 'mqtt' && current()?.ethernetSupported) {
+              <mat-form-field appearance="outline"><mat-label>Mạng</mat-label><mat-select name="transportNetwork" [(ngModel)]="transportNetwork"><mat-option value="wifi">Wi-Fi</mat-option><mat-option value="ethernet">Ethernet</mat-option></mat-select></mat-form-field>
+            }
+          </div>
+          @if (transport === 'mqtt') {
+            <div class="bt-fields bt-broker">
+              <mat-form-field appearance="outline"><mat-label>Broker MQTT</mat-label><input matInput name="brokerHost" [(ngModel)]="brokerHost" autocomplete="off" maxlength="111"></mat-form-field>
+              <mat-form-field appearance="outline"><mat-label>Cổng TLS</mat-label><input matInput name="brokerPort" type="number" [(ngModel)]="brokerPort" min="1" max="65535"></mat-form-field>
+            </div>
+            <mat-form-field appearance="outline"><mat-label>Mật khẩu MQTT của ESP</mat-label><input matInput name="brokerPassword" type="password" [(ngModel)]="brokerPassword" autocomplete="new-password" maxlength="79"></mat-form-field>
+            @if (!current()?.deviceId) {<p>Ghép ESP với hệ thống trước khi bật MQTT</p>}
+          }
+        </mat-dialog-content>
+        <mat-dialog-actions align="end">
+          <button mat-button type="button" [disabled]="busy()" (click)="closeDialog()">Hủy</button>
+          <button mat-flat-button type="submit" [disabled]="busy() || !current()?.ready || (transport === 'mqtt' && !current()?.deviceId)">{{busy() ? 'Đang xác nhận…' : 'Áp dụng đường gửi'}}</button>
+        </mat-dialog-actions>
+      </form>
+    }
+  }
+</ng-template>

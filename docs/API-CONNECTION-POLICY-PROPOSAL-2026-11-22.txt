@@ -1,0 +1,109 @@
+ĐỀ XUẤT CƠ CHẾ TRẠNG THÁI API — 22/11/2026
+
+Trạng thái: ĐỀ XUẤT, CHƯA SỬA CODE HAY NGƯỠNG PRODUCTION.
+Mục tiêu: giảm đổi trạng thái và cảnh báo ngắn hạn, giữ đúng tuổi số đo.
+Cơ chế này không sửa lỗi TCP hoặc khôi phục các mẫu chưa được đo/gửi.
+
+1. HIỆN TRẠNG ĐÃ ĐỐI CHIẾU
+
+Thiết bị de04b987-8036-4a1f-87c1-dd9396e97e9f đang gửi mỗi 5 giây;
+SQL lưu timeout 60 giây, cảnh báo liên lạc đang bật.
+DeviceConnection và frontend/models.ts dùng freshness 12 giây với
+chu kỳ 5 giây, 10 giây cho trường hợp khác. Hết freshness sẽ DELAYED.
+lastSeenAt chỉ tiến khi một mẫu mới được chấp nhận live; không phải
+dấu hiệu đo trực tiếp kết nối Wi-Fi. online=false còn có thể chỉ là
+dữ liệu chậm, không được dùng riêng trường đó để kết luận mất kết nối.
+ConnectionAlertEngine đóng đợt offline khi thấy lastSeenAt mới đủ
+gần hiện tại; chưa đòi hỏi nhiều mẫu xác nhận phục hồi ổn định.
+Frontend cũng tự tính trạng thái nên cần cập nhật đồng bộ với API.
+
+2. CHÍNH SÁCH ĐỀ XUẤT CHO CHU KỲ 5 GIÂY
+
+Tách độ mới của số đo, tình trạng nhận dữ liệu và đợt thông báo.
+
+Độ mới dựa thời gian đo và lần nhận mẫu mới:
+- Dưới 12 giây: dữ liệu mới.
+- Từ 12 đến dưới 30 giây: đang chờ cập nhật, hiển thị rõ tuổi mẫu,
+  màu trung tính; không báo như một sự cố mới.
+- Từ 30 giây: dữ liệu chậm, màu vàng.
+
+Quá 12 giây vẫn là mẫu cũ, không đưa vào trung bình hiện tại hoặc dùng
+làm bằng chứng nhiệt độ hiện tại. Không tô xanh dữ liệu 20–30 giây tuổi.
+Mẫu mới đủ mới có thể cập nhật giá trị ngay, không chờ trạng thái sự cố
+được đóng. Lỗi cảm biến và cảnh báo nhiệt độ giữ chính sách riêng.
+
+Mất dữ liệu:
+- Đề xuất ngưỡng 120 giây liên tục không nhận mẫu live mới để chuyển
+  sang Không nhận dữ liệu/Mất liên lạc và mở một đợt thông báo.
+- Đây là lựa chọn giảm nhiễu với đánh đổi phát hiện muộn thêm 60 giây
+  so với cấu hình hiện tại; không phải ngưỡng đã được nghiệm thu.
+- Không tự thay mọi cấu hình đã lưu của người dùng. Khi triển khai,
+  thiết bị hiện tại sẽ được áp dụng rõ giá trị mới theo yêu cầu.
+- Nếu API hoặc SQL không xác minh được trạng thái, hiển thị Chưa xác
+  minh/lỗi máy chủ, không khẳng định mọi ESP cùng mất Wi-Fi.
+
+Phục hồi:
+- Mẫu mới đầu tiên sau sự cố: Đang phục hồi; chưa đóng đợt thông báo.
+- Hai mẫu khác ID, timestamp tiến về phía trước, tuổi mẫu dưới 12 giây,
+  đến cách nhau ít nhất 3 giây và không quá 15 giây: xác nhận phục hồi.
+- Nếu hết 15 giây mà không có mẫu thứ hai, bỏ ứng viên phục hồi, đợt
+  sự cố vẫn mở. Với chu kỳ khác phải tính lại điều kiện tương ứng.
+- Mẫu trùng, lịch sử gửi bù và retained/replay không được tính là hai
+  lần phục hồi. Trạng thái ứng viên/đợt phải bền qua restart backend.
+- Mỗi đợt chỉ gửi một cảnh báo mở và một thông báo phục hồi tới người
+  nhận đã được thông báo. Không phát lại cảnh báo theo mỗi lần sweep.
+
+Nếu sau này cần xác định thiết bị còn liên lạc dù không có số đo mới,
+thêm lastContactAt riêng từ trao đổi xác thực có kiểm tra tính mới.
+Không dùng bản ghi history/duplicate cũ hoặc timestamp do client tự
+khai để làm mới liên lạc. Heartbeat không được biến số đo cũ thành mới.
+Chưa có tín hiệu đó thì chỉ kết luận không nhận dữ liệu, không chốt
+Wi-Fi ESP đã ngắt. Không cần thêm traffic heartbeat cho bước đầu này.
+
+3. ĐỐI CHIẾU LẠI DỮ LIỆU ĐÃ CÓ
+
+Cửa sổ tự nhiên 19:10:14.336–19:51:32.295, SQL accepted_live/complete.
+12 giây / offline 60 giây hiện tại:
+  17 đợt DELAYED, tổng 121,539 giây.
+12 giây / trung tính tới 30 giây / offline 120 giây đề xuất:
+  2 đợt DELAYED, tổng 10,393 giây;
+  111,146 giây AGING vẫn thể hiện số đo cũ;
+  thời gian FRESH giữ nguyên 2.356,420 giây.
+Không có OFFLINE theo cả hai ngưỡng trong cửa sổ này, nên số liệu
+không chứng minh ngưỡng offline 120 giây tốt hơn 60 giây.
+Đây là tính lại trên dữ liệu lịch sử, chưa phải chạy thử production;
+chưa mô phỏng điều kiện phục hồi hai mẫu hoặc heartbeat riêng.
+Không trộn cửa sổ nạp firmware/reset chủ động vào thống kê tự nhiên.
+
+4. PHẠM VI TRIỂN KHAI VÀ KIỂM TRA CẦN CÓ
+
+API: một chính sách dùng chung cho DeviceView, REST, WebSocket và
+ConnectionAlertEngine. Bổ sung dataState, receptionState, tuổi mẫu,
+serverNow, ngưỡng áp dụng và thời điểm chuyển trạng thái để giải thích.
+Giữ tương thích trường online cũ, loại các chỗ hiểu online=false là
+offline. Không sửa lastSampledAt hoặc receivedAt để làm dữ liệu mới giả.
+
+Frontend: hiển thị riêng tuổi số đo và tình trạng nhận dữ liệu; dùng
+chính sách API, tính thời gian theo serverNow để tránh lệch đồng hồ PC;
+không tự giữ ngưỡng 12/60 khác với backend. Không bỏ kiểm tra tuổi mẫu
+trong các phép tổng hợp. Không che các cảnh báo cảm biến/nhiệt độ đang mở.
+
+Kiểm thử: mốc 12/30/120 giây; một mẫu tới muộn; mẫu trùng/gửi bù;
+hai mẫu phục hồi và hết cửa sổ ứng viên; liên tục chậm hơn 30 giây;
+SQL/API/WebSocket lỗi; restart giữa đợt; không lặp thông báo; giữ cảnh
+báo nhiệt độ và không cộng mẫu cũ vào tổng hợp. Sau build kiểm tra REST/
+WebSocket/Telegram nhất quán trên dữ liệu giả lập trước khi đổi JAR chạy.
+Chưa thực hiện các thay đổi hoặc kiểm thử triển khai trong đề xuất này.
+
+Bằng chứng nội bộ:
+backend/src/main/java/vn/iot/thermo/DeviceConnection.java
+backend/src/main/java/vn/iot/thermo/ConnectionAlertEngine.java
+backend/src/main/java/vn/iot/thermo/TelemetryService.java
+frontend/src/app/models.ts
+.build/connection-policy-review-2026-11-22/sql-input.json
+.build/connection-policy-review-2026-11-22/comparison.json
+
+Tham khảo nguyên tắc chờ xác nhận cảnh báo và giữ đợt qua dao động ngắn:
+https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+Các ngưỡng 12/30/120 ở trên là đề xuất riêng cho hệ thống này, không phải
+ngưỡng do tài liệu Prometheus khuyến nghị.

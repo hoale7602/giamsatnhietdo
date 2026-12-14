@@ -1,0 +1,153 @@
+PHỤC HỒI BROKER KHI ĐỔI LAN VÀ ĐỐI CHỨNG RSC — 22/11/2026
+
+1. Sự cố phát hiện trong phép thử
+
+Người dùng đồng ý tiếp tục phép RSC 15 phút. Firmware giữ 1.5.5, Java/API
+giữ nguyên tiến trình 16000. Hai bộ ghi dài hạn vẫn chạy.
+
+Lượt đầu lúc 09:31:21: sau restart card, Windows tự chọn VAN HOA thay
+vì DINH. Script hủy phép thử, bật RSC lại; máy chủ được đưa về DINH
+192.168.1.46. Có file xác nhận phục hồi riêng; không đổi trạng thái
+RESTORE_FAILED đã ghi ở thời điểm script chưa thấy lại DINH thành PASS.
+
+Lượt hai vào cửa sổ RSC-off lúc 09:35:55. HTTP vẫn gửi được nhưng MQTT
+không kết nối. Kiểm tra phát hiện broker không lắng nghe cả 8883 và
+8884; container ở trạng thái created, được tạo lúc 09:36:07.
+
+Helper MQTT LAN của scripts/start-local.ps1 tự chạy khi thấy mạng đổi.
+Nó đã cấp chứng chỉ server cho 192.168.1.10 (IP VAN HOA), ghi vào volume
+credentials rồi Compose thất bại. File .env vẫn giữ 192.168.1.46 vì chỉ
+được ghi sau khi Compose thành công. Log mqtt-lan-status lúc 09:36:08
+ghi Docker Compose không hoàn thành thao tác.
+
+Điểm yếu trong helper cũ:
+- Chỉ thử initialize lại khi IP/profile khác snapshot đã lưu; không kiểm
+  tra broker còn chạy hay không khi mạng quay về cùng giá trị cũ.
+- Initialize ở cùng IP chỉ chạy Compose, chưa kiểm tra SAN của chứng chỉ
+  hiện có. Vì thế .env đúng IP không bảo đảm cert/volume/container đồng bộ.
+- Helper có thể phản ứng ngay với mạng chuyển tiếp trong lúc restart NIC.
+- Sau lỗi, beacon không có cơ chế thử lại riêng đủ rõ khi LAN không đổi.
+
+Đây là lỗi phục hồi host tái hiện do phép đổi NIC có kiểm soát. Chưa có
+bằng chứng nó gây ra các đợt chậm TCP lúc đêm, khi không có sự kiện đổi
+Wi-Fi được ghi nhận. Không dùng sự cố này để kết luận RSC là thủ phạm.
+
+2. Khôi phục hệ thống
+
+Đã đưa broker và chứng chỉ server về 192.168.1.46. Hash CA và file mật
+khẩu trước/sau bằng nhau; không đổi device ID, firmware hoặc CA của ESP.
+Broker chạy lại với bind .46:8883 và 127.0.0.1:8884. ESP đã có ACK MQTT.
+
+Lượt hai được dừng sớm do bị nhiễu. RSC-off từ 09:35:55 đến 09:46:07,
+khoảng 612,9 giây, không tính thành đủ 15 phút. Script hoàn nguyên lúc
+09:46:32, xác nhận IPv4 enabled/operational như ban đầu và DINH Private.
+Trạng thái COMPLETED của thủ tục hoàn nguyên không có nghĩa phép so sánh
+RSC đã hợp lệ. Dữ liệu các lượt bị nhiễu được giữ riêng.
+
+3. Sửa helper đã triển khai
+
+File: scripts/mqtt-local-network.ps1. Giữ bản trước ở
+.build/mqtt-lan-fix-2026-11-22/mqtt-local-network.before.ps1.
+
+- Chờ quan sát mạng ổn định ít nhất 15 giây trước khi rebind.
+- Loại loopback/APIPA khỏi địa chỉ LAN được chọn.
+- Kiểm tra SAN/hiệu lực chứng chỉ cho IP thực tế và cả hai cổng TCP.
+- Phát hiện broker không sẵn sàng ngay cả khi IP/profile không đổi.
+- Thử lại sau lỗi với backoff 30 giây; không quảng bá beacon khi chưa
+  xác nhận broker và mạng sẵn sàng.
+- Kiểm tra LAN lại sau initialize; đổi mạng giữa chừng không được báo
+  là initialize thành công.
+- Khởi tạo khi broker đang khỏe không chạy lại Compose không cần thiết.
+- Mất route ngắn khi restart NIC được báo đang chờ mạng; trạng thái
+  recovered được ghi lại sau phục hồi, không giữ lỗi CIM cũ như lỗi hiện tại.
+
+Helper cũ đã dừng riêng; Java/API vẫn chạy. Helper thay thế có trạng thái
+và source hash riêng, gắn với vòng đời đúng tiến trình Java. Lần chạy
+start-local tiếp theo sẽ tự dùng module mới theo luồng bình thường.
+
+Giới hạn: setup-mqtt chưa trở thành transaction nguyên tử. Một lần setup
+thất bại vẫn có thể để các thành phần chưa đồng bộ tạm thời; helper mới
+phát hiện và sửa lại theo LAN thực tế. Không tuyên bố chuyển LAN không
+bao giờ gián đoạn hoặc không mất bất kỳ mẫu 5 giây nào.
+
+4. Kiểm chứng helper
+
+- Tám kịch bản PowerShell qua: mất LAN, mạng đổi thoáng qua, debounce,
+  broker chết ở cùng IP, cooldown/retry, không recreate khi đang khỏe,
+  cert sai dù .env đã đúng và LAN đổi trong lúc initialize (các assertion
+  được nhóm thành tám scenario), gồm setup lỗi rồi thử lại thành công ở
+  cùng IP. Không tác động production trong test mô hình.
+- Phép thử thực tế một lần docker stop lúc 09:56:02,727, không bấm start
+  thủ công: helper tự mở lại listener lúc 09:56:30,515 (27.788 ms).
+- ESP có mẫu mới qua HTTP lúc 09:56:14,524 trong lúc chờ broker; ACK MQTT
+  lúc 09:56:46,413, tức 15.898 ms sau listener ready. Không dùng khôi phục
+  khẩn cấp; container giữ cùng ID. Đây là một phép thử phục hồi, chưa phải
+  20 chu kỳ mới của helper này.
+
+5. Đối chứng RSC sạch sau sửa helper
+
+Lượt ba chỉ bắt đầu đo sau khi đúng DINH, RSC enabled/operational=false,
+cả hai listener sẵn sàng và chứng chỉ khớp .46. Cửa sổ thực tế:
+10:01:04,676–10:16:05,662, đủ 900,986 giây. Hoàn nguyên kết thúc lúc
+10:16:23,298. RSC IPv4 enabled/operational trở lại true như ban đầu;
+DINH Private và broker được xác minh sau hoàn nguyên.
+
+Kết quả trực tiếp, loại replay:
+Pha                         ACK       P99 tuổi mẫu     SDK E     Cảnh báo
+Trước 09:15–09:30            179       3.577 ms         0         0
+Sau sửa helper, trước thử     41       4.020 ms         0         0
+RSC tắt đủ 15 phút           180       3.095 ms         0         1
+Sau bật lại đủ 5 phút         58      16.631 ms         4         3
+
+Pha trước sau sửa helper dài 206,538 giây, không giả thành 15 phút. Một
+cảnh báo trong pha off thuộc giai đoạn đầu dọn phiên sau restart; phần
+sau 30 giây không có cảnh báo. Các cửa sổ trên không có khoảng trống ACK
+của mẫu mới trên 30 giây.
+
+Ba dòng SDK E đầu sau bật lại thuộc chuyển tiếp lúc 10:16:27. Lỗi thực
+sự tái hiện ngoài chuyển tiếp lúc 10:20:13: broker_ack_timeout; tới
+10:20:15 có No PING_RESP và 10:20:25 client được tạo lại. Bỏ 30 giây đầu
+pha sau vẫn còn lỗi này và P99 16.631 ms. Không xóa nó khỏi thống kê như
+thể mọi lỗi đều do restart card.
+
+SQL lúc 10:22:48 xác nhận 179/179, 41/41, 180/180 và 58/58 ACK các pha
+tương ứng có receipt hoàn tất. CA, server certificate và file mật khẩu
+không đổi trong lượt đối chứng sạch. Mã helper đang chạy giữ nguyên
+trong cửa sổ đo. Chỉnh log trạng thái và nạp lại helper cuối cùng được
+làm sau cửa sổ đối chứng, không đổi firmware/JAR.
+
+Không đổi code/helper hoặc dịch vụ trong cửa sổ sạch. Có mốc trước thử
+09:15–09:30 (helper cũ) và mốc sạch sau sửa helper 09:57:20–10:00:46.
+Các khoảng lấy mẫu khác độ dài, giai đoạn đầu sau restart được báo cả
+đầy đủ và tách sau 30 giây; không giấu lỗi chuyển tiếp. Container giữ
+cùng ID trong lượt đo sạch, không có rebind/cấp lại cert gây nhiễu.
+
+Lượt này có tái hiện sau bật lại, tạo dấu hiệu tương quan đáng kiểm tra
+tiếp. Pha trước bật cũng đã có 15 phút yên và chỉ có một lượt off/on
+hoàn chỉnh. Chưa đủ khẳng định RSC là nguyên nhân duy nhất hoặc đã sửa
+hết lỗi. RSC đang bật theo cấu hình ban đầu.
+
+Bước tiếp: lặp đối chứng có kiểm soát kèm capture TCP lúc lỗi tái hiện
+để phân biệt RSC/driver với trạng thái kết nối, AP hoặc ESP. Giữ 1.5.5
+làm mốc và tiếp tục ghi log. Không dùng lỗi helper vừa sửa để giải thích
+thay cho mọi khoảng chậm trong log chạy đêm.
+
+6. Bộ bằng chứng
+
+.build/log-review-2026-11-22: status ba lượt RSC, before/restore/integrity,
+rsc-comparison-v3.json, network-test-events.jsonl, mqtt-restoration-checks.json.
+.build/mqtt-lan-fix-2026-11-22: bản source trước sửa, policy-tests.log,
+watcher-status.json và auto-recovery-test/status.json.
+Các khoảng can thiệp đã đánh dấu thêm vào network-test-events của phiên
+1.5.5 để không tính nhầm thành lỗi tự phát khi đánh giá 72 giờ.
+
+7. Theo dõi sau sửa
+
+Đoạn mới bắt đầu 10:31:52 ngày 22/11/2026, tối đa 72 giờ đến danh nghĩa
+10:31:52 ngày 25/11/2026. Log trước đó đã dừng ghi và được giữ nguyên,
+không reset ESP. Các đường dẫn đang hoạt động nằm trong:
+.build/wifi-fix-2026-11-21/active-recording.json
+
+Thư mục mới: .build/mqtt-lan-fix-2026-11-22/serial-after-host-fix và
+monitor-after-host-fix. Chưa nghiệm thu 72 giờ. Giữ riêng kết quả firmware
+và phần helper mới; không cộng giờ trước khi sửa để gọi helper đã qua 72 giờ.

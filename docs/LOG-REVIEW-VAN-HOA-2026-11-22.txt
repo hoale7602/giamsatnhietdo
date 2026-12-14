@@ -1,0 +1,140 @@
+BÁO CÁO LOG VAN HOA — 22/11/2026, múi giờ Việt Nam
+
+Kết luận
+Hệ thống chưa đạt độ ổn định cần thiết. Đổi sang VAN HOA đã thành công,
+nhưng không loại bỏ được lỗi truyền/nhận. Có một đợt mất ACK 237,146 giây;
+firmware tự reboot để phục hồi. Backend/SQL chưa có bằng chứng là điểm nghẽn
+chính trong cửa sổ đo. Chưa đủ bằng chứng để kết luận bo ESP hỏng, router
+hỏng, hay Realtek/RSC là nguyên nhân duy nhất.
+
+1. Phạm vi và phương pháp
+- Cửa sổ cố định: 12:09:04.318 đến trước 14:25:00, dài 2 giờ 15 phút 55,682 giây.
+- Bắt đầu sau ACK đầu tiên trên VAN HOA; loại khoảng chuyển mạng chủ động
+  12:05:44–12:09:04 khỏi đánh giá phiên mới.
+- ESP firmware 1.5.5, IP 192.168.1.16; máy chủ 192.168.1.10, VAN HOA/Private.
+- Phân tích serial, log API, broker, snapshot SQL; loại các đoạn LOG_BEGIN/
+  LOG_END phát lại để tránh đếm trùng. Số đếm là các dòng/mã quan sát được,
+  không phải bảo đảm mọi phép đo của cảm biến đều được ghi nhận.
+- RSC IPv4 phía máy tính vẫn bật và đang hoạt động. Không thay cấu hình,
+  không nạp firmware, không reboot thiết bị trong lần rà soát này.
+
+2. Kết quả định lượng
+- Quan sát 1.478 mã mẫu có lần thử gửi; 1.465 mã có ACK 200.
+- Toàn bộ 1.465 mã ACK có receipt completed=1 trong SQL.
+- 13 mã đã thử gửi chưa có receipt; 12 mã khớp cảnh báo mẫu live hết hạn,
+  mã còn lại (-4040) đang gửi lỗi trước reboot. Đây không phải số lượng toàn
+  bộ mẫu 5 giây bị mất: thiết kế chỉ lưu flash một điểm/phút để gửi bù.
+- Tuổi mẫu khi ACK: trung vị 1.745 ms, P95 3.396 ms, P99 15.161 ms,
+  lớn nhất 23.983 ms; 23 ACK có tuổi mẫu ít nhất 10 giây.
+- 8 khoảng cách giữa ACK của mẫu tươi dài hơn 30 giây.
+- 17 lần chuyển HTTP dự phòng, 16 lần trở về MQTT trong cửa sổ cố định.
+- 186 dòng WARN trực tiếp và 149 dòng lỗi SDK; một sự cố có thể sinh nhiều
+  dòng. Không dùng bộ đếm cảnh báo thô của recorder để suy ra số sự cố.
+- Không snapshot SQL nào lỗi; API HTTP 200 tại các lần lấy mẫu theo dõi.
+  Snapshot không chứng minh API liên tục khả dụng giữa các lần lấy mẫu.
+- Backend MQTT live: 1.506 dòng xử lý, P99 198 ms, tối đa 287 ms.
+  Backend HTTP temperature: 115 dòng, P99 197 ms, tối đa 240 ms.
+- Backend không có dòng ERROR trong cửa sổ; một HTTP 400 SAMPLE_TOO_OLD.
+- Outbox tối đa 3 bản chờ ở các snapshot, rỗng khi kiểm tra lại.
+- 14:20, 14:21, 14:22 không có mẫu live được lưu. SQL lúc 14:25:16 cũng
+  chưa có lịch sử ba phút đó; kiểm tra lại 14:27:53 đã có đủ 135/135 phút.
+  Gửi bù một điểm/phút hoạt động; không thay thế được luồng live 5 giây.
+
+3. Diễn biến lỗi lớn nhất
+- 14:19:55.134: ACK thành công cuối cùng trước đợt gián đoạn dài.
+- 14:20:01 trở đi: HTTP liên tục TCP connect timeout khoảng 5 giây/lần;
+  MQTT đồng thời lỗi ghi, gửi ping, tái kết nối. Đây không chỉ là chậm ACK
+  của ứng dụng MQTT vì HTTP cũng thất bại.
+- 14:21:02: firmware restart Wi-Fi driver lần thứ nhất; log xác nhận cấu
+  hình và MAC còn nguyên. Có lần gọi connect khi SDK vẫn đang connecting.
+- 14:22:58: có GOT_IP nhưng chưa lấy lại được ACK; có IP không đồng nghĩa
+  đường TCP/ứng dụng đã phục hồi.
+- 14:23:18–19: restart Wi-Fi driver lần thứ hai.
+- 14:23:43.373: firmware ghi rõ “No fresh ACK for 228 sec after two STA
+  recovery attempts; rebooting once for this outage”, rồi software reset.
+  Không có bằng chứng đây là brownout, panic hoặc watchdog reset ở lần này.
+- 14:23:52.280: MQTT ACK đầu tiên sau reboot; cách ACK trước 237,146 giây.
+- Theo dõi ngoài cửa sổ: 14:28:48 HTTP response timeout, 14:28:55 TCP
+  timeout, 14:28:59 HTTP thành công, 14:29:05 trở về MQTT. Reboot giúp
+  phục hồi đợt gián đoạn nhưng chưa loại bỏ hiện tượng tái diễn.
+
+4. Đánh giá nguyên nhân theo mức bằng chứng
+A. Đã xác nhận: lỗi đường truyền/phiên kết nối xảy ra trước hoặc ngoài
+   tầng xử lý nghiệp vụ API trong nhiều lần thất bại.
+   Ví dụ request 16c3c3f8-00000061: ESP đã timeout lúc 13:59:16.762,
+   backend mới ghi ingest start 13:59:32.696, tức muộn hơn 15,934 giây;
+   toàn bộ ingest xử lý 79 ms. Độ trễ này không nằm trong đoạn SQL/nghiệp
+   vụ đã được đo. Chưa phân biệt được ESP/SDK, sóng/AP, NIC Windows hay
+   hàng đợi/socket trước filter API nếu thiếu dấu vết gói tin đồng thời.
+
+B. Đã xác nhận: cơ chế phục hồi firmware tạo thêm một phần cảnh báo.
+   Có 18 Wi-Fi action và các lần disconnect dự kiến reason=8. Không được
+   tính mọi disconnect reason=8 là router tự ngắt. Có hai dòng SDK
+   “sta is connecting, return error”; Session.connect() đưa stage về Idle
+   ngay khi gọi esp_wifi_connect(), chưa theo dõi riêng toàn bộ quá trình
+   association. Cần cải thiện điều phối này; chưa có bằng chứng nó khởi
+   phát mọi timeout. MQTT stop cũng có lần chiếm khoảng 4–7 giây trong
+   lúc phục hồi, làm tăng thời gian chưa gửi được mẫu mới.
+
+C. Có dấu hiệu Wi-Fi lớp liên kết trong giai đoạn phục hồi.
+   Các bản tóm tắt báo reason=201 (không tìm thấy AP), reason=2 (hết hạn
+   xác thực), reason=4 (ngắt do inactivity). Reason cuối cùng được gộp
+   trong khoảng báo log 30 giây; không có chuỗi từng sự kiện đầy đủ.
+   Vì vậy không kết luận mật khẩu sai hoặc AP hỏng chỉ từ các mã này.
+   RSSI có lúc xuống -75 dBm, nhưng cũng có timeout ở khoảng -59 đến -64;
+   chưa đủ cơ sở giải thích toàn bộ sự cố bằng cường độ sóng.
+
+D. SAMPLE_TOO_OLD là hệ quả mẫu đến muộn.
+   TelemetryService.validateTime hiện chỉ nhận mẫu live trong 30 giây,
+   không phải 60 giây. Request trên đến sau khi mẫu đã quá hạn nên nhận
+   HTTP 400. Không nên nới tuổi mẫu để che lỗi truyền; giữ gửi bù qua
+   đường history với timestamp gốc.
+
+E. Những nguyên nhân chưa được bằng chứng hiện tại ủng hộ làm lỗi chính:
+   - SQL chậm hàng chục giây hoặc mất mẫu đã ACK: ACK đối chiếu đủ SQL,
+     thời gian backend đã nhận tương đối ngắn, outbox không tích tụ.
+   - Broker dừng hoặc chưa chuyển IP: container hiện tại khởi động
+     12:06:29, trước cửa sổ; RestartCount=0, bind đúng .10:8883 và
+     127.0.0.1:8884. Không có đợt repair mới trong log helper ở cửa sổ.
+   - Sai chứng chỉ/mật khẩu: phiên TLS/MQTT đã kết nối nhiều lần; lỗi ESP
+     có verify=0, stack=0 đi cùng timeout, không phải bằng chứng lỗi CA.
+   - Bo hỏng hoặc RSC là thủ phạm duy nhất: chưa có phép đo phân lập đủ.
+     Thử RSC tắt 15 phút trước đó chỉ là dấu hiệu, chưa chứng minh nhân quả.
+   - Mạng máy chủ ngắt Wi-Fi: WLAN Operational bật nhưng không ghi sự kiện
+     trong cửa sổ. Sự vắng mặt này không loại trừ lỗi driver/đường TCP.
+
+5. Những cảnh báo dễ gây nhầm
+- Broker có cặp lỗi TLS unexpected EOF/protocol error khoảng mỗi 30 giây.
+  Helper hiện kiểm tra sức khỏe bằng cách mở TCP 8883 và 8884 rồi đóng,
+  không bắt tay TLS. Nhịp và cặp kết nối phù hợp với probe này; không nên
+  gán mọi EOF cho ESP hoặc xem đó là bằng chứng chứng chỉ sai.
+- watcher-status.json vẫn giữ address khởi tạo .46 ở tiến trình cha;
+  job con đã chuyển broker sang .10. Trường này không theo dõi thay đổi
+  runtime; dùng Docker bindings, cert và mqtt-lan-status.log để đối chiếu.
+
+6. Hướng kiểm chứng/sửa tiếp theo
+Ưu tiên bắt gói đồng thời TCP 8080 và 8883 phía máy chủ, khớp request ID
+và mốc ESP timeout: xác định SYN/data/PUBACK/ACK đến và đi ở card mạng,
+phân biệt đường vô tuyến/ESP với NIC/stack máy tính và trước filter API.
+Nếu tiếp tục thử RSC, cần các lượt bật/tắt đối chiếu trên cùng VAN HOA,
+cùng firmware, broker ổn định và cửa sổ đủ dài; không kết luận từ một
+lượt yên 15 phút hoặc đổi nhiều yếu tố cùng lúc.
+
+Phần firmware cần xử lý có căn cứ: theo dõi trạng thái Connecting đến
+event/timeout thực, không gọi connect chồng lên lần đang chạy; kiểm soát
+thời gian dừng/tạo MQTT và phối hợp với phục hồi Wi-Fi; ghi từng disconnect
+kèm trạng thái recovery, BSSID/channel và mốc thời gian. Giữ nguyên nhận
+dạng, CA, dữ liệu flash và kiểm tra tính tươi của mẫu.
+
+Chưa thay mã/triển khai trong lần rà soát này. Recorder serial/SQL vẫn chạy.
+Đã hỏi người dùng có thao tác mạng/ESP lúc 14:11–14:24 hay không; tại lúc
+lập báo cáo chưa có câu trả lời. Reboot do firmware đã được log xác nhận,
+còn yếu tố thao tác mạng bên ngoài cần đối chiếu bổ sung nếu có.
+
+Nguồn
+- Bằng chứng và script: .build/log-review-van-hoa-2026-11-22-1425/
+- Mã: TelemetryWifi.h, TelemetryHealth.h, CloudTelemetry.h,
+  scripts/mqtt-local-network.ps1, backend/.../TelemetryService.java.
+- Header SDK cài tại máy: esp32-libs/3.3.12, ESP-IDF v5.5.5.
+- Giải thích reason code của Espressif:
+  https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/api-guides/wifi.html

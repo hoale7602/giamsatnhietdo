@@ -1,0 +1,165 @@
+KIỂM TRA LOG CHẠY ĐÊM FIRMWARE 1.5.5 — 22/11/2026
+
+Cập nhật sau lượt kiểm tra này: đã đối chứng RSC và sửa helper đổi LAN.
+Xem MQTT-LAN-RECOVERY-2026-11-22.txt. Các số liệu dưới đây giữ cửa sổ
+đóng băng đến 08:05, không trộn các phép can thiệp sau đó.
+
+KẾT LUẬN
+
+Hệ thống đã chạy liên tục hơn 8 giờ, không thấy reboot ESP, sự kiện
+disconnect Wi-Fi của ESP hoặc hành động phục hồi STA. Không tái hiện
+đợt mất liên lạc 20 phút trong cửa sổ này. Toàn bộ mẫu có ACK đều đã lưu
+SQL và lịch sử theo phút đầy đủ. Tuy nhiên, đường gửi TCP/MQTT/HTTP vẫn
+có đợt chậm: P99 tuổi mẫu tại ACK vượt 10 giây và có 4 mẫu live đến API
+quá muộn, bị từ chối. Bản 1.5.5 CHƯA được nghiệm thu là hết lỗi.
+
+1. Phạm vi và cách đếm
+
+- Cửa sổ cố định: 23:53:07,159 ngày 21/11 đến trước 08:05:00 ngày
+  22/11/2026, múi giờ Việt Nam. Thời lượng 8 giờ 11 phút 52,841 giây.
+- Nguồn: serial-1.5.5-longrun, monitor-1.5.5-longrun và log backend
+  api-1.5.5-recovery-20/api-cycle-20.out.log. Log đã được đóng băng theo
+  thời gian trong .build/log-review-2026-11-22; bộ ghi gốc vẫn chạy.
+- Loại 1.521 dòng LOG_BEGIN/LOG_END replay trước khi tính lỗi, ACK,
+  reboot và phục hồi. Không coi -6 (đang chờ ACK) là một lần mất mẫu.
+- Không có phép gây lỗi của agent trong cửa sổ này. Không đổi firmware,
+  dừng dịch vụ hoặc thay thiết lập mạng trong lượt kiểm tra sáng nay.
+
+2. Kết quả chính
+
+Chỉ số                                       Kết quả
+ESP reboot / STA recovery / Wi-Fi disconnect  0 / 0 / 0 ghi nhận trực tiếp
+ID mẫu live đã thử gửi                        5.645
+ID có ACK ứng dụng tại ESP                    5.636
+ACK đã đối chiếu receipt SQL hoàn tất         5.636/5.636
+ID đã thử gửi có receipt hoàn tất             5.641/5.645
+ID chưa có receipt                           4, xem phần 4
+Phút trọn vẹn có live                         491/491
+Phút trọn vẹn có lịch sử                      491/491
+Tuổi mẫu tại ACK P50 / P95 / P99               1.710 / 3.291 / 11.017 ms
+Tuổi mẫu tại ACK lớn nhất                     28.429 ms
+ACK cho mẫu từ 10 giây tuổi trở lên            67
+Khoảng trống ACK bất kỳ lớn nhất              48,346 giây
+Khoảng trống ACK mẫu còn mới lớn nhất         50,950 giây
+Khoảng trống ACK mẫu mới trên 30 giây          14 khoảng
+Lượt sang HTTP fallback / trở lại MQTT        38 / 38
+Snapshot SQL lỗi / HTTP root 200              0/1.936 / 1.936/1.936
+Pending outbox lớn nhất ở snapshot            3; tại đối chiếu SQL là 0
+
+Khoảng trống ACK mẫu mới chỉ tính ACK có tuổi mẫu dưới 10 giây. Một ACK
+của mẫu cũ không kết thúc khoảng mất độ mới. P99 chỉ tính mẫu có ACK,
+không chứa thời gian mẫu không được xác nhận; vì vậy phải đọc cùng các
+khoảng trống và số ID thiếu receipt. Không dùng độ phủ phút đầy đủ để
+nói rằng từng mẫu 5 giây đều đã được giữ.
+
+Đối chiếu SQL lúc 08:07:20: trong 9 ID không quan sát được ACK tại ESP,
+5 đã lưu SQL, 4 chưa có receipt. Các timeout không đồng nghĩa đều mất
+dữ liệu. Ngược lại, PUBACK của broker không đủ chứng minh mẫu đã lưu.
+
+3. Lỗi tập trung ở đâu
+
+- Từ đầu phiên đến khoảng 03:51 không có cảnh báo transport trực tiếp.
+  Cảnh báo đầu tiên lúc 03:51:35 là broker_ack_timeout.
+- Từ khoảng 04:20 trở đi có các đợt chậm nhiều hơn; giờ 07:00–07:59
+  ghi 56 kết quả âm cuối lượt gửi và 30 ACK muộn. Đây là số dòng/kết quả
+  của nhiều lần retry, không phải 56 outage độc lập.
+- Sau loại replay có 214 dòng WARN/ERROR ứng dụng: API 124, RECOVERY 64,
+  MQTT 17, SAMPLE 9. SDK có 185 dòng E, chủ yếu write timeout, lỗi ping,
+  không có PING_RESP và mở kết nối không thành công. Không cộng các dòng
+  này thành số sự cố độc lập.
+- Mã tls=32774 tương ứng ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT (0x8006)
+  theo header ESP-TLS đi kèm core 3.3.12. Không coi mã này là bằng chứng
+  sai CA. HTTP không TLS cũng timeout trong cùng đợt.
+
+4. Bằng chứng cụ thể: yêu cầu đến API sau khi ESP đã timeout
+
+Đợt 07:30:32,989–07:31:21,335 không có ACK mới trong 48,346 giây.
+
+Mẫu ...-14635:
+- 07:30:41: MQTT đang chờ PUBACK, sau đó broker_ack_timeout.
+- 07:30:56: HTTP connect timeout 5.003 ms.
+- 07:31:08,822: HTTP rid=018b9ad8-000001eb báo timeout tại ESP; tổng
+  8.725 ms, gồm connect 3.723 ms rồi chờ response khoảng 5 giây.
+- 07:31:15,990: mẫu bị thay khi log tuổi đã 39.556 ms.
+- 07:31:42,710: cùng request ID mới vào filter ingest ở backend.
+- 07:31:42,826: backend kết thúc sau 116 ms, status 400,
+  failure=SAMPLE_TOO_OLD. Mẫu đã hơn 60 giây tuổi khi xử lý.
+
+Yêu cầu kế tiếp ...-14654 có ACK hợp lệ lúc 07:31:21,335. Backend xử lý
+lượt thành công này trong 166 ms. Một request cũ khác của cùng mẫu đến
+muộn lúc 07:31:24 và được xử lý chống trùng.
+
+Cả bốn ID không có receipt đều khớp bốn lần SAMPLE_TOO_OLD:
+...-9171   backend trả 400 lúc 04:28:29,612
+...-13581  backend trả 400 lúc 06:56:18,654
+...-14197  backend trả 400 lúc 07:16:54,061
+...-14635  backend trả 400 lúc 07:31:42,826
+Prefix chung: 99b8fe3d69ca05186465d75e0245d272.
+
+Điều đã chứng minh: phần chờ dài xảy ra trước mốc filter ingest, không
+phải 30–40 giây nằm trong transaction SQL của các request này. Chưa có
+capture mới đồng thời tại NIC/socket để tách ESP/AP/driver/TCP khỏi hàng
+chờ hoặc đọc HTTP trước filter trên host. Không quy riêng lỗi cho Realtek
+hoặc riêng ESP chỉ từ các timestamp này.
+
+5. Backend, Wi-Fi host và bộ nhớ
+
+- HTTP temperature sau khi vào filter: 307 lượt, P99 327 ms, tối đa
+  1.865 ms. MQTT live ở backend: P99 221 ms, tối đa 2.409 ms, gồm cả
+  xử lý trùng/retry. Không có dòng ERROR backend trong cửa sổ đã lọc.
+- 335 HTTP ingest: 331 status 200, 4 status 400 nói trên. Không có 500
+  trong nhóm này. Log httpResponseCommitted không được dùng làm bằng
+  chứng SQL commit; kết luận lưu dữ liệu dựa trên receipt completed.
+- WLAN-AutoConfig của Windows đang bật, giữ log từ tháng 9; không có
+  sự kiện trong cửa sổ đêm. NIC báo 0 error/discard tại lúc đọc, nhưng
+  các bộ đếm này không loại trừ mất/chậm TCP hoặc lỗi offload.
+- RSC IPv4 vẫn enabled/operational. Chưa restart adapter hoặc tắt RSC.
+- Có 527 mẫu HEALTH. Min heap thấp nhất ghi nhận 23.296 byte, largest
+  thấp nhất 19.444 byte, stack headroom thấp nhất 2.272 byte. Free heap
+  đầu/cuối khoảng 55.064/56.624 byte. Min heap là mức thấp lịch sử nên
+  tự nó giảm không chứng minh memory leak. Chưa có bằng chứng cạn RAM
+  liên tục hay tràn stack; vẫn cần theo dõi đủ thời gian.
+- Cảm biến/Serial tiếp tục chạy: khoảng cách dòng trực tiếp tối đa
+  3,356 giây. Chậm transport không làm đứng toàn bộ vòng đo/OLED.
+
+6. Việc tiếp theo, theo thứ tự
+
+A. Giữ bản 1.5.5 làm mốc; tiếp tục hai bộ ghi đang chạy. Chưa nạp thêm
+   firmware để thử may rủi, chưa đổi mật khẩu/CA và chưa nới ngưỡng tuổi
+   mẫu ở API để biến gói cũ thành dữ liệu live.
+
+B. Đối chứng RSC IPv4 trên card Realtek: tắt tạm 15 phút, xác minh đã
+   thực sự inactive, đo cùng firmware/dịch vụ rồi hoàn nguyên. Cần hai
+   lần restart Wi-Fi host, mỗi lần có thể ngắt DINH khoảng 30–60 giây,
+   và UAC. Script đã chuẩn bị tại:
+   .build/log-review-2026-11-22/rsc-trial.ps1
+   Có guard đúng card/DINH Private, finally hoàn nguyên và kiểm tra lại
+   cả enabled/operational cùng profile DINH. CHƯA THỰC THI.
+   Phép này cần xác nhận vì làm gián đoạn mạng máy chủ.
+
+C. Đối chiếu packet trace với request ID/Serial khi lỗi tái hiện để xem
+   dữ liệu đến NIC muộn hay đã đến host nhưng vào filter muộn. Nếu trong
+   15 phút không tái hiện lỗi, không coi RSC là nguyên nhân đã được chốt.
+   Một lần restart card cũng có thể thay trạng thái TCP; cần kiểm tra
+   lại sau khi bật RSC và không dựa vào một lần yên lặng để kết luận.
+
+D. Phần firmware cần xử lý sau phép đối chứng: budget tổng cho lượt gửi
+   và ưu tiên live khi bảo trì MQTT. Hiện connect 5 giây cộng response
+   5 giây có thể tạo lượt HTTP gần 10 giây; mqtt.destroy còn chặn vài
+   giây. TTL 25 giây hiện được kiểm tra ở vòng worker, không phải deadline
+   cứng: thực tế đã thấy log thay mẫu ở 39,556 giây. Đây là các độ trễ
+   phần mềm có thể làm sự cố kéo dài thêm, không phải bằng chứng nguyên
+   nhân ban đầu của packet đến trễ. Cần test tái hiện trước khi nạp sửa.
+
+Phiên 72 giờ bắt đầu 23:53:07 ngày 21/11, kết thúc danh nghĩa 23:53:07
+ngày 24/11/2026 nếu thu liên tục. Cửa sổ 8 giờ hiện chưa đạt mục tiêu P99
+tuổi mẫu <=10 giây; không đánh dấu toàn bộ kế hoạch PASS. Nếu được duyệt
+thử RSC, đánh dấu riêng thời gian chủ động ngắt mạng trong log giám sát.
+
+7. Bộ bằng chứng
+
+Thư mục .build/log-review-2026-11-22:
+summary.json, sql-review.json, backend-review.json, backend-frozen.log,
+serial-frozen.jsonl, snapshots-frozen.jsonl, deliveries.json, events.json,
+health.json, hourly.json, transport-recovery.json, host-wlan-summary.json.
+Các file này dùng cửa sổ thời gian cố định; log gốc tiếp tục ghi độc lập.

@@ -1,0 +1,419 @@
+:host {
+  display:block; min-width:0; color:var(--ink); font:14px Inter,'Segoe UI',Arial,sans-serif;
+  --board-gap:16px; --board-padding:24px; --meta-size:12px; --body-size:14px; --figure-size:44px;
+}
+.monitor-board { min-height:calc(100dvh - 64px); background:var(--page); padding:var(--board-padding); display:flex; flex-direction:column; gap:var(--board-gap); }
+.monitor-board.wall { min-height:100dvh; }
+.monitor-board:fullscreen { width:100%; height:100%; }
+h1,h2,h3,p { margin:0; }
+button,a { touch-action:manipulation; }
+button { color:inherit; cursor:pointer; font:inherit; }
+button:disabled { opacity:.5; cursor:wait; }
+button:focus-visible,a:focus-visible { outline:2px solid var(--ink); outline-offset:4px; }
+.monitor-heading,.monitor-heading-right,.monitor-toolbar,.system-line,.system-tags,.system-tags>span,.system-health,.board-section-title,.board-section-title h2 { display:flex; align-items:center; gap:12px; }
+.monitor-heading,.system-line,.board-section-title { justify-content:space-between; }
+.monitor-heading { gap:24px; }
+.monitor-kicker { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:var(--meta-size); font-weight:400; letter-spacing:0; line-height:1.5; }
+.kicker-line { width:24px; height:2px; background:var(--accent); }
+.kicker-divider { color:var(--muted); }
+.monitor-title h1 { font-size:32px; line-height:1.2; font-weight:500; letter-spacing:0; margin-top:4px; }
+.monitor-heading-right { gap:24px; }
+.monitor-clock { text-align:right; font-variant-numeric:tabular-nums; }
+.monitor-clock>strong { font-size:32px; font-weight:500; line-height:1.2; }
+.monitor-clock>span { display:block; font-size:var(--meta-size); color:var(--muted); margin-top:4px; }
+.monitor-clock b { font-size:inherit; font-weight:400; margin-left:8px; }
+.monitor-toolbar { gap:8px; }
+.monitor-toolbar button,.monitor-ranges button,.rotate-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid var(--line); border-radius:var(--control-radius); background:var(--surface); padding:8px 12px; min-height:36px; font-size:var(--meta-size); transition:color 160ms var(--ease),background-color 160ms var(--ease),border-color 160ms var(--ease); }
+.monitor-toolbar button:hover,.rotate-button:hover { background:var(--surface-raised); }
+.monitor-toolbar button.active,.rotate-button.active { color:var(--accent); border-color:var(--accent); }
+.monitor-toolbar .icon-control { width:36px; padding:8px; }
+.system-line { font-size:var(--meta-size); color:var(--muted); flex-wrap:wrap; }
+.system-health { color:var(--accent); gap:8px; }
+.system-line.warning .system-health { color:var(--warning); }
+.live-beacon { width:8px; height:8px; background:var(--accent); border-radius:50%; display:inline-block; flex-shrink:0; }
+.live-beacon.offline { background:var(--warning); }
+.system-tags { gap:16px; flex-wrap:wrap; }
+.system-tags app-monitor-icon { color:var(--muted); }
+.system-live { color:var(--muted); }
+.monitor-notice { display:flex; align-items:flex-start; gap:12px; font-size:var(--body-size); line-height:1.6; border:1px solid #655439; background:#26251f; color:var(--warning); padding:12px 16px; border-radius:var(--control-radius); }
+.monitor-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--board-gap); }
+.metric { display:flex; align-items:flex-start; gap:12px; padding:16px; border:1px solid var(--line); border-radius:var(--card-radius); background:var(--surface); min-width:0; }
+.metric-symbol { display:none; }
+.metric-content { min-width:0; }
+.metric-content>span { font-size:var(--body-size); color:var(--muted); display:block; line-height:1.5; }
+.metric-content>strong { display:block; font-size:32px; font-weight:500; line-height:1.2; margin:4px 0; font-variant-numeric:tabular-nums; }
+.metric-content>strong small { font-size:var(--meta-size); font-weight:400; color:var(--muted); margin-left:8px; }
+.metric-content>p { font-size:var(--meta-size); color:var(--muted); line-height:1.5; }
+.metric-side { margin-left:auto; align-self:flex-end; font-size:var(--meta-size); color:var(--muted); text-align:right; }
+.metric-side b { display:block; font-size:20px; font-weight:500; color:var(--ink); margin-top:4px; font-variant-numeric:tabular-nums; }
+.metric-side small { font-size:var(--meta-size); font-weight:400; }
+.metric-danger .metric-content>strong { color:var(--danger); }
+.metric-warning .metric-content>strong { color:var(--warning); }
+.board-section-title { margin-bottom:12px; flex-wrap:wrap; }
+.board-section-title h2 { font-size:16px; font-weight:500; letter-spacing:0; }
+.board-section-title h2>app-monitor-icon { color:var(--muted); }
+.board-count { color:var(--muted); font-size:var(--meta-size); font-variant-numeric:tabular-nums; }
+.board-hint { font-size:var(--meta-size); color:var(--muted); }
+.hint-dot { margin-inline:8px; }
+.monitor-device-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--board-gap); }
+.monitor-device-grid.few { grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); }
+.monitor-device { display:flex; flex-direction:column; min-width:0; text-align:left; border:1px solid var(--line); border-radius:var(--card-radius); background:var(--surface); padding:16px; position:relative; transition:border-color 160ms var(--ease),background-color 160ms var(--ease); }
+.monitor-device:hover { background:var(--surface-raised); border-color:#526174; }
+.monitor-device.chosen { border-color:var(--accent); }
+.device-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.device-name { display:flex; align-items:center; gap:8px; min-width:0; }
+.device-name h3 { font-size:16px; font-weight:500; line-height:1.5; letter-spacing:0; overflow-wrap:anywhere; }
+.device-state { display:inline-flex; align-items:center; gap:4px; font-size:var(--meta-size); font-weight:400; line-height:1.5; color:var(--muted); }
+.device-state i { height:6px; width:6px; background:currentColor; border-radius:50%; flex-shrink:0; }
+.device-state[data-state=normal] { color:var(--accent); }
+.device-state[data-state=alarm],.device-state[data-state=offline] { color:var(--danger); }
+.device-state[data-state=sensor],.device-state[data-state=delayed] { color:var(--warning); }
+.device-location { display:flex; align-items:flex-start; gap:8px; color:var(--muted); font-size:var(--meta-size); line-height:1.5; margin-top:8px; overflow-wrap:anywhere; }
+.device-value-row { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:16px 0 12px; flex:1; }
+.device-temperature { font-size:var(--figure-size); line-height:1.1; font-weight:500; letter-spacing:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.device-temperature>span { font-size:16px; font-weight:400; color:var(--muted); margin-left:4px; }
+.device-alarm .device-temperature { color:var(--danger); }
+.old-value { color:var(--muted)!important; }
+.device-mini-chart { width:36%; min-width:56px; max-width:240px; text-align:right; color:var(--muted); }
+.chosen .device-mini-chart { color:var(--accent); }
+.device-mini-chart svg { width:100%; height:40px; display:block; overflow:visible; }
+.device-mini-chart path { stroke:currentColor; stroke-width:1.5; fill:none; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
+.device-mini-chart>span { font-size:var(--meta-size); color:var(--muted); display:block; margin-top:4px; line-height:1.5; }
+.device-policy { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:var(--meta-size); color:var(--muted); line-height:1.5; }
+.device-policy>span { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.device-policy b,.device-policy em { font-size:inherit; font-weight:400; font-style:normal; }
+.device-policy .policy-pending { color:var(--warning); }
+.device-policy .policy-alarm { color:var(--danger); }
+.device-bottom { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; gap:8px; border-top:1px solid var(--line); padding-top:12px; margin-top:12px; font-size:var(--meta-size); line-height:1.5; color:var(--muted); }
+.device-bottom>span { display:flex; align-items:flex-start; gap:4px; }
+.device-method,.device-rssi { white-space:nowrap; }
+.device-rssi small { font-size:inherit; }
+.device-selection { display:inline-flex; align-items:center; gap:4px; font-size:var(--meta-size); font-weight:500; color:var(--ink); }
+.monitor-device:not(.chosen) .device-selection { display:none; }
+.monitor-analysis { display:grid; grid-template-columns:minmax(0,2.3fr) minmax(280px,1fr); gap:var(--board-gap); min-width:0; }
+.monitor-trend,.monitor-watch { border:1px solid var(--line); border-radius:var(--card-radius); background:var(--surface); min-width:0; }
+.monitor-trend { padding:24px; display:flex; flex-direction:column; }
+.trend-heading { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:16px; }
+.trend-heading h2 { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:18px; margin-top:4px; font-weight:500; letter-spacing:0; }
+.trend-location { color:var(--muted); font-size:var(--meta-size); font-weight:400; }
+.trend-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.rotate-button { color:var(--muted); background:transparent; border-color:transparent; }
+.monitor-ranges { display:flex; gap:4px; padding:4px; background:var(--page); border:1px solid var(--line); border-radius:12px; }
+.monitor-ranges button { color:var(--muted); border-color:transparent; background:transparent; }
+.monitor-ranges button.active { background:var(--surface-raised); color:var(--ink); }
+.trend-values { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin:16px 0; }
+.trend-values>strong { font-size:32px; font-weight:500; font-variant-numeric:tabular-nums; }
+.trend-values>strong small { font-size:16px; color:var(--muted); font-weight:400; margin-left:4px; }
+.trend-extremes { display:flex; flex-wrap:wrap; gap:12px; font-size:var(--meta-size); color:var(--muted); }
+.trend-extremes b { color:var(--ink); font-weight:500; margin-left:4px; font-variant-numeric:tabular-nums; }
+.trend-legend { margin-left:auto; font-size:var(--meta-size); color:var(--muted); display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.trend-legend>i { display:inline-block; width:16px; height:2px; }
+.trend-legend b { color:var(--warning); font-size:inherit; font-weight:400; }
+.monitor-trend app-chart { display:block; min-height:0; }
+.trend-footnote { display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center; font-size:var(--meta-size); color:var(--muted); line-height:1.6; margin-top:16px; }
+.trend-footnote>a { display:flex; align-items:center; gap:8px; min-height:36px; color:var(--ink); }
+.monitor-watch { display:flex; flex-direction:column; overflow:hidden; }
+.watch-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:16px; border-bottom:1px solid var(--line); gap:8px; }
+.watch-heading h2 { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:500; letter-spacing:0; }
+.watch-heading h2 app-monitor-icon { color:var(--muted); }
+.watch-count { font-size:var(--meta-size); color:var(--muted); }
+.watch-count.has-issues { color:var(--warning); }
+.watch-items { max-height:260px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#526174 transparent; }
+.watch-item { display:flex; gap:12px; align-items:center; padding:12px 16px; min-height:64px; width:100%; background:transparent; border:0; border-bottom:1px solid var(--line); text-align:left; }
+.watch-item:hover { background:var(--surface-raised); }
+.watch-marker { height:8px; width:8px; border-radius:50%; background:var(--muted); flex-shrink:0; }
+.watch-item[data-state=alarm] .watch-marker,.watch-item[data-state=offline] .watch-marker { background:var(--danger); }
+.watch-item[data-state=sensor] .watch-marker,.watch-item[data-state=delayed] .watch-marker { background:var(--warning); }
+.watch-item>div { flex:1; }
+.watch-item strong { font-size:var(--body-size); font-weight:500; }
+.watch-item p,.watch-item small { font-size:var(--meta-size); color:var(--muted); margin-top:4px; line-height:1.5; }
+.watch-item small { display:block; }
+.watch-item[data-state=alarm] p,.watch-item[data-state=offline] p { color:var(--danger); }
+.watch-item[data-state=sensor] p,.watch-item[data-state=delayed] p { color:var(--warning); }
+.watch-item>app-monitor-icon { color:var(--muted); }
+.watch-all-good { padding:16px; display:flex; gap:12px; align-items:flex-start; }
+.watch-all-good>span { color:var(--accent); }
+.watch-all-good strong { font-size:var(--body-size); font-weight:500; }
+.watch-all-good p { font-size:var(--meta-size); color:var(--muted); line-height:1.6; margin-top:8px; }
+.selected-information { padding:16px; margin-top:auto; border-top:1px solid var(--line); }
+.selected-information dl { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:12px 0 0; }
+.selected-information dt { font-size:var(--meta-size); color:var(--muted); margin-bottom:4px; }
+.selected-information dd { font-size:var(--body-size); margin:0; font-weight:500; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.watch-settings { display:flex; align-items:center; gap:8px; padding:12px 16px; min-height:44px; font-size:var(--meta-size); color:var(--ink); border-top:1px solid var(--line); }
+.watch-settings>app-monitor-icon:last-child { margin-left:auto; }
+.monitor-empty { display:flex; align-items:center; flex-wrap:wrap; gap:24px; min-height:200px; padding:24px; border:1px dashed var(--line); border-radius:var(--card-radius); background:var(--surface); }
+.monitor-empty>app-monitor-icon { color:var(--muted); }
+.monitor-empty h2 { font-size:20px; font-weight:500; }
+.monitor-empty p { margin-top:12px; line-height:1.6; color:var(--muted); font-size:var(--body-size); }
+.monitor-empty>a { margin-left:auto; display:flex; align-items:center; gap:8px; min-height:44px; color:var(--accent); font-size:var(--body-size); }
+.monitor-footer { height:auto; padding:0; margin-top:auto; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; border:0; font-size:var(--meta-size); color:var(--muted); letter-spacing:0; line-height:1.5; }
+.monitor-footer>span { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.monitor-footer b { font-weight:400; }
+@media(min-width:2200px) {
+  :host { --board-gap:20px; --board-padding:32px; --meta-size:20px; --body-size:24px; --figure-size:80px; --icon-size:24px; }
+  .monitor-title h1,.monitor-clock>strong { font-size:48px; }
+  .monitor-device-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .monitor-device-grid.few { grid-template-columns:repeat(auto-fit,minmax(480px,1fr)); }
+  .monitor-device { padding:20px; }
+  .metric,.monitor-trend { padding:24px; }
+  .device-location { margin-top:4px; }
+  .device-value-row { margin:12px 0 8px; }
+  .device-bottom { padding-top:8px; margin-top:8px; }
+  .metric-content>strong { font-size:56px; }
+  .device-name h3,.board-section-title h2,.watch-heading h2 { font-size:28px; }
+  .device-mini-chart svg { height:48px; }
+  .device-temperature>span,.trend-values>strong small { font-size:28px; }
+  .trend-heading h2 { font-size:32px; }
+  .trend-values>strong { font-size:48px; }
+  .watch-items { max-height:280px; }
+  .watch-item,.watch-heading,.selected-information { padding:24px; }
+}
+@media(max-width:1250px) {
+  .monitor-heading { align-items:flex-start; }
+  .monitor-heading-right { flex-direction:column; align-items:flex-end; gap:12px; }
+  .monitor-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .monitor-device-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .monitor-analysis { grid-template-columns:1fr; }
+}
+@media(max-width:600px) {
+  :host { --board-padding:16px; --board-gap:12px; }
+  .monitor-heading { flex-direction:column; gap:16px; }
+  .monitor-title h1 { font-size:28px; }
+  .monitor-heading-right { flex-direction:row; justify-content:space-between; align-items:center; width:100%; gap:12px; }
+  .monitor-clock { text-align:left; }
+  .monitor-clock>strong { font-size:24px; }
+  .monitor-toolbar button { min-height:44px; padding:12px; }
+  .monitor-toolbar .icon-control { width:44px; }
+  .monitor-toolbar button>span { display:none; }
+  .system-tags { gap:8px; }
+  .system-tags>span { gap:4px; }
+  .metric { padding:12px; }
+  .metric-content>span { font-size:12px; }
+  .metric-content>strong { font-size:28px; }
+  .metric-side { display:none; }
+  .monitor-device-grid,.monitor-device-grid.few { grid-template-columns:1fr; }
+  .device-heading { gap:8px; }
+  .device-value-row { gap:12px; }
+  .device-mini-chart { width:40%; }
+  .monitor-trend { padding:16px; }
+  .trend-controls { width:100%; }
+  .monitor-ranges { flex:1; }
+  .monitor-ranges button { flex:1; min-height:44px; padding-inline:8px; }
+  .rotate-button { min-height:44px; }
+  .trend-legend { margin:0; width:100%; }
+  .trend-footnote>a { min-height:44px; }
+  .watch-items { max-height:none; }
+  .monitor-footer { flex-direction:column; align-items:flex-start; }
+  .monitor-empty>a { margin-left:0; }
+}
+@media(prefers-reduced-motion:reduce) { * { transition:none!important; } }
+
+/* Temperature and connectivity lead; technical details stay secondary. */
+.monitor-status { display: grid; gap: 8px; }
+.device-temperature { font-size: clamp(52px, 4.5vw, 88px); }
+.device-link { color: var(--muted); font-size: var(--meta-size); }
+.device-link[data-state=fresh] { color: var(--accent); }
+.device-link[data-state=delayed] { color: var(--warning); }
+.device-link[data-state=offline] { color: var(--danger); }
+.device-state[data-state=normal], .device-state[data-state=offline],
+.device-state[data-state=delayed], .device-state[data-state=unknown],
+.device-state[data-state=waiting] { display: none; }
+.device-link { font-weight: 500; }
+.monitor-device.device-lost { border-left: 4px solid var(--danger); }
+.monitor-device.device-delayed, .monitor-device.device-sensor { border-left: 4px solid var(--warning); }
+.monitor-device.device-alarm { border-left: 4px solid var(--danger); }
+.device-name h3 { font-size: 18px; }
+.trend-legend i { height: 3px; }
+
+/* A bounded grid budgets space for every section; no off-screen chart. */
+.monitor-board.fit-screen {
+  --board-gap: 12px;
+  --board-padding: 16px;
+  --meta-size: 12px;
+  --body-size: 14px;
+  height: 100dvh;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1.1fr) minmax(0, 1fr) auto;
+}
+.fit-screen > * { min-width: 0; min-height: 0; }
+.fit-screen .monitor-heading { gap: 16px; align-items: center; }
+.fit-screen .monitor-title h1, .fit-screen .monitor-clock > strong { font-size: clamp(24px, 2vw, 40px); }
+.fit-screen .monitor-heading-right { flex-direction: row; gap: 16px; }
+.fit-screen .monitor-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fit-screen .metric { padding: 8px 16px; }
+.fit-screen .metric-content > span { font-size: var(--meta-size); }
+.fit-screen .metric-content > strong { font-size: 28px; margin-block: 0; }
+.fit-screen .metric-content > p { margin-top: 4px; }
+.fit-screen .metric-side { display: none; }
+.fit-screen .monitor-notice { font-size: var(--meta-size); padding: 8px 12px; line-height: 1.4; }
+.fit-screen .devices-section { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.fit-screen .board-section-title { margin-bottom: 8px; }
+.fit-screen .board-section-title h2 { font-size: 16px; }
+.fit-screen .monitor-device-grid, .fit-screen .monitor-device-grid.few {
+  min-height: 0;
+  grid-template-columns: repeat(var(--device-columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--device-rows), minmax(0, 1fr));
+}
+.fit-screen .monitor-device {
+  container-type: size;
+  padding: 12px 16px;
+  min-height: 0;
+  overflow: hidden;
+}
+.fit-screen .device-heading { flex-wrap: nowrap; gap: 8px; }
+.fit-screen .device-name { min-width: 0; }
+.fit-screen .device-name h3 { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fit-screen .device-state { flex-shrink: 0; }
+.fit-screen .device-location, .fit-screen .device-policy,
+.fit-screen .device-mini-chart > span, .fit-screen .device-rssi { display: none; }
+.fit-screen .device-value-row { min-height: 0; margin: 4px 0; gap: 16px; }
+.fit-screen .device-temperature { font-size: clamp(32px, 35cqh, 100px); }
+.fit-screen .device-temperature > span { font-size: clamp(14px, 10cqh, 28px); }
+.fit-screen .device-mini-chart { width: 32%; }
+.fit-screen .device-mini-chart svg { height: clamp(24px, 24cqh, 64px); }
+.fit-screen .device-bottom { margin-top: 4px; padding-top: 4px; gap: 4px 12px; flex-wrap: nowrap; }
+.fit-screen .device-link, .fit-screen .device-method { flex-shrink: 0; }
+.fit-screen .device-selection { flex-shrink: 0; margin-left: auto; }
+.fit-screen .monitor-analysis { grid-template-columns: minmax(0, 2.3fr) minmax(300px, 1fr); }
+.fit-screen .monitor-trend { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 0; padding: 12px 16px; }
+.fit-screen .trend-heading { flex-wrap: nowrap; gap: 12px; }
+.fit-screen .trend-heading h2 { font-size: 16px; }
+.fit-screen .trend-location { display: none; }
+.fit-screen .trend-controls { flex-wrap: nowrap; }
+.fit-screen .trend-values { margin: 4px 0; gap: 16px; flex-wrap: nowrap; }
+.fit-screen .trend-values > strong { font-size: 28px; }
+.fit-screen .trend-values > strong small { font-size: 14px; }
+.fit-screen .trend-footnote { margin-top: 4px; flex-wrap: nowrap; gap: 12px; }
+.fit-screen .trend-footnote > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fit-screen .trend-footnote > a { flex-shrink: 0; min-height: 28px; }
+.fit-screen .monitor-watch { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.fit-screen .watch-heading { padding: 8px 12px; gap: 4px; }
+.fit-screen .watch-heading h2 { font-size: 14px; }
+.fit-screen .watch-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); min-height: 0; max-height: none; overflow: hidden; }
+.fit-screen .watch-item { padding: 4px 12px; gap: 8px; min-height: 0; }
+.fit-screen .watch-item > div { min-width: 0; }
+.fit-screen .watch-item strong, .fit-screen .watch-item p { display: block; font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fit-screen .watch-item small, .fit-screen .watch-item > app-monitor-icon { display: none; }
+.fit-screen .watch-all-good { grid-column: 1 / -1; align-self: center; padding: 12px; }
+.fit-screen .selected-information { padding: 8px 12px; }
+.fit-screen .selected-information dl { gap: 8px; margin-top: 4px; }
+.fit-screen .selected-information dt, .fit-screen .selected-information dd { font-size: 12px; }
+.fit-screen .watch-settings { padding: 4px 12px; min-height: 32px; }
+.fit-screen .monitor-footer { margin: 0; flex-wrap: nowrap; font-size: var(--meta-size); }
+.fit-screen .monitor-footer > span { white-space: nowrap; flex-wrap: nowrap; }
+.fit-screen:not(.has-selection) { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.fit-screen .monitor-empty { min-height: 0; height: 100%; padding: 16px; }
+.fit-screen .devices-section:has(.monitor-empty) { grid-template-rows: auto minmax(0, 1fr); }
+.fit-screen .devices-section:has(.monitor-empty) .monitor-device-grid { display: none; }
+
+@container (max-height: 140px) {
+  .fit-screen .device-selection { font-size: 0; gap: 0; }
+  .fit-screen .device-selection app-monitor-icon { width: 16px; height: 16px; }
+}
+@media (min-width: 2200px) {
+  .monitor-board.fit-screen { --board-gap: 20px; --board-padding: 32px; --meta-size: 20px; --body-size: 24px; }
+  .fit-screen .metric { padding: 16px 24px; }
+  .fit-screen .metric-content > strong { font-size: 48px; }
+  .fit-screen .monitor-device { padding: 20px 24px; }
+  .fit-screen .device-name h3, .fit-screen .board-section-title h2 { font-size: 28px; }
+  .fit-screen .device-temperature { font-size: clamp(64px, 35cqh, 176px); }
+  .fit-screen .device-temperature > span { font-size: 32px; }
+  .fit-screen .monitor-trend { padding: 20px 24px; }
+  .fit-screen .trend-heading h2 { font-size: 28px; }
+  .fit-screen .trend-values > strong { font-size: 44px; }
+  .fit-screen .watch-heading h2 { font-size: 24px; }
+  .fit-screen .watch-item strong, .fit-screen .watch-item p { font-size: 20px; }
+  .fit-screen .selected-information dt, .fit-screen .selected-information dd { font-size: 20px; }
+  .fit-screen .watch-item, .fit-screen .watch-heading, .fit-screen .selected-information { padding: 12px 20px; }
+  .fit-screen .watch-settings { min-height: 48px; }
+}
+@media (max-height: 850px) {
+  .fit-screen .monitor-clock > span { display: none; }
+  .fit-screen .monitor-device { padding: 8px 12px; }
+  .fit-screen .device-name h3 { font-size: 14px; line-height: 1.25; }
+  .fit-screen .device-temperature { font-size: clamp(28px, 35cqh, 64px); }
+  .fit-screen .device-bottom, .fit-screen .device-link { line-height: 1.25; }
+  .fit-screen .selected-information { display: none; }
+  .fit-screen .monitor-watch { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .fit-screen .metric-content > p { display: none; }
+  .fit-screen .trend-values { display: none; }
+  .fit-screen .monitor-trend { grid-template-rows: auto minmax(0, 1fr) auto; padding: 8px 12px; }
+  .fit-screen .trend-heading .monitor-kicker { display: none; }
+  .fit-screen .monitor-ranges button, .fit-screen .rotate-button { min-height: 28px; padding-block: 4px; }
+  .fit-screen .trend-footnote > a { min-height: 24px; }
+  .fit-screen .monitor-toolbar button { min-height: 32px; padding: 4px 8px; }
+  .fit-screen .monitor-title .monitor-kicker { display: none; }
+}
+@media (max-width: 1000px) {
+  .fit-screen .board-hint, .fit-screen .system-tags, .fit-screen .monitor-clock > span { display: none; }
+  .fit-screen .monitor-analysis { grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr); }
+  .fit-screen .trend-legend { display: none; }
+  .fit-screen .trend-controls { gap: 4px; }
+}
+@media (max-width: 700px) {
+  .monitor-board.fit-screen { --board-gap: 8px; --board-padding: 12px; grid-template-rows: auto auto auto minmax(0, 1.3fr) minmax(0, 1fr) auto; }
+  .fit-screen .monitor-heading { flex-direction: row; gap: 8px; }
+  .fit-screen .monitor-title h1 { font-size: 20px; }
+  .fit-screen .monitor-heading-right { width: auto; gap: 4px; }
+  .fit-screen .monitor-clock { display: none; }
+  .fit-screen .monitor-toolbar { gap: 4px; }
+  .fit-screen .monitor-toolbar button, .fit-screen .monitor-toolbar .icon-control { min-height: 32px; width: 32px; padding: 4px; }
+  .fit-screen .monitor-toolbar button > span { display: none; }
+  .fit-screen .metric { padding: 4px; }
+  .fit-screen .metric-content > span { font-size: 11px; line-height: 1.3; }
+  .fit-screen .metric-content > strong { font-size: 24px; }
+  .fit-screen .metric-content > strong small { font-size: 11px; margin-left: 4px; }
+  .fit-screen .metric-content > p { display: none; }
+  .fit-screen .board-section-title h2 { font-size: 14px; }
+  .fit-screen .monitor-device { padding: 8px; }
+  .fit-screen .device-heading { flex-wrap: wrap; gap: 0; }
+  .fit-screen .device-name h3 { font-size: 12px; line-height: 1.3; }
+  .fit-screen .device-state { font-size: 11px; }
+  .fit-screen .device-mini-chart { display: none; }
+  .fit-screen .device-link, .fit-screen .device-method { font-size: 11px; }
+  .fit-screen .device-link, .fit-screen .device-method { white-space: normal; }
+  .fit-screen .device-link app-monitor-icon { display: none; }
+  .fit-screen .device-selection { font-size: 0; gap: 0; }
+  .fit-screen .monitor-analysis { grid-template-columns: minmax(0, 1fr); }
+  .fit-screen .monitor-watch { display: none; }
+  .fit-screen .monitor-trend { padding: 8px; }
+  .fit-screen .trend-heading { flex-wrap: wrap; gap: 4px; }
+  .fit-screen .trend-heading .monitor-kicker, .fit-screen .trend-values { display: none; }
+  .fit-screen .monitor-trend { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .fit-screen .trend-heading h2 { font-size: 12px; margin: 0; }
+  .fit-screen .trend-controls { width: 100%; }
+  .fit-screen .monitor-ranges { padding: 0; }
+  .fit-screen .monitor-ranges button, .fit-screen .rotate-button { min-height: 28px; padding: 4px 8px; font-size: 11px; }
+  .fit-screen .trend-footnote > span { display: none; }
+  .fit-screen .trend-footnote { margin: 0; }
+  .fit-screen .monitor-footer { font-size: 11px; }
+  .fit-screen .monitor-footer > span:first-child { display: none; }
+}
+@media (min-width: 701px) and (max-width: 1000px) and (max-height: 500px) {
+  .monitor-board.fit-screen { --board-gap: 8px; --board-padding: 8px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+  .fit-screen .monitor-heading, .fit-screen .monitor-status, .fit-screen .monitor-metrics, .fit-screen .monitor-footer { grid-column: 1 / -1; }
+  .fit-screen .devices-section { grid-column: 1; grid-row: 4; }
+  .fit-screen .monitor-analysis { grid-column: 2; grid-row: 4; grid-template-columns: minmax(0, 1fr); }
+  .fit-screen .monitor-watch, .fit-screen .monitor-clock { display: none; }
+  .fit-screen .monitor-title h1 { font-size: 20px; }
+  .fit-screen .metric { padding: 4px 8px; }
+  .fit-screen .metric-content > strong { font-size: 24px; }
+  .fit-screen .monitor-device { padding: 4px 8px; }
+  .fit-screen .device-name h3 { font-size: 12px; }
+  .fit-screen .device-state, .fit-screen .device-mini-chart { display: none !important; }
+  .fit-screen .device-link, .fit-screen .device-method { font-size: 11px; }
+  .fit-screen .device-link, .fit-screen .device-method { white-space: normal; }
+  .fit-screen .device-link app-monitor-icon { display: none; }
+  .fit-screen .device-temperature { font-size: clamp(24px, 35cqh, 44px); }
+  .fit-screen .trend-heading { flex-wrap: wrap; gap: 4px; }
+  .fit-screen .trend-controls { width: 100%; }
+  .fit-screen .trend-heading h2 { font-size: 12px; }
+  .fit-screen .trend-footnote > span { display: none; }
+}
+
+.device-link[data-state=aging],.device-state[data-state=aging] {color:var(--muted,#a4b4c5)}
+.device-link[data-state=recovering],.device-state[data-state=recovering] {color:var(--warning)}
+.device-state[data-state=aging],.device-state[data-state=recovering] {display:none}

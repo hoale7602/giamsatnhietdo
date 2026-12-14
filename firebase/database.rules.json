@@ -1,0 +1,11 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "telemetry": {
+      "$deviceId": {
+        "history": { ".indexOn": ["sampledAt"] }
+      }
+    }
+  }
+}

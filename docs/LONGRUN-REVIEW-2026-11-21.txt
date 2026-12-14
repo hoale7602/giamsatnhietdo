@@ -1,0 +1,132 @@
+KẾT QUẢ KIỂM TRA CHẠY DÀI HẠN NGÀY 21/11/2026
+
+Kết luận
+
+Firmware 1.5.2 CHƯA đạt yêu cầu ổn định hoàn toàn. Có một sự cố tự phát
+làm ngừng ACK khoảng 20 phút, chỉ phục hồi sau khi ESP tự reboot. Phần
+SQL và cơ chế lưu/gửi bù một điểm mỗi phút hoạt động trong cửa sổ đã đo.
+Không được đồng nhất dữ liệu lịch sử đầy đủ với dữ liệu trực tiếp liên tục.
+
+1. Phạm vi kiểm tra
+
+- Chốt dữ liệu từ 16:48:12 đến trước 21:31:00 UTC+7 ngày 21/11/2026:
+  4 giờ 42 phút 48 giây. Bộ ghi vẫn tiếp tục chạy khi lập báo cáo.
+- ESP giữ firmware 1.5.2, device ID de04b987-8036-4a1f-87c1-dd9396e97e9f.
+- Máy chủ hiện ở DINH, IP 192.168.1.46; ESP IP 192.168.1.48.
+- Người dùng xác nhận không tác động nguồn, mạng hoặc ESP lúc xảy ra lỗi.
+- Đọc Serial trực tiếp, bỏ log show phát lại; đối chiếu receipt và history
+  trong SQL Server bằng truy vấn chỉ đọc. Không nạp firmware, restart mạng
+  hoặc triển khai backend trong lần kiểm tra này.
+- Phép thử RSC có restart adapter chưa chạy; RSC Wi-Fi hiện vẫn bật.
+
+2. Dữ liệu thực tế
+
+- 3.107 sample ID live khác nhau đã được quan sát thử gửi.
+- 3.104 mẫu có ACK trực tiếp trên ESP; cả 3.104 đều có receipt completed
+  trong SQL. Không thấy mẫu đã báo ACK thành công nhưng thiếu receipt.
+- 3 mẫu còn lại không có receipt trong SQL tại lúc kiểm tra:
+  68e01fc7a9164121bdbe331758f47603-2022
+  68e01fc7a9164121bdbe331758f47603-2039
+  e24ef8f53a67f576660fdaad3705ae52-19
+- Vì vậy không thể nói mọi mẫu live chu kỳ 5 giây đều đã được giữ lại.
+  Bộ đệm flash hiện chỉ cam kết một điểm mỗi phút, không phải mọi lần đo.
+- 282/282 phút đầy đủ từ 16:49 đến 21:30 có dòng telemetry_history theo
+  thời điểm đo. Hai phút biên không trọn vẹn không đưa vào mẫu số này.
+- 19 phút từ 17:56 đến 18:14 không có receipt accepted_live theo thời điểm
+  nhận. Độ phủ phút có dữ liệu trực tiếp là 263/282 = 93,262%.
+- Dữ liệu lịch sử trong đoạn gián đoạn đã gửi bù sau reboot. Ví dụ phút
+  17:56 được nhận lúc 18:19:45; phút 18:14 nhận lúc 18:22:04. Việc này
+  chứng minh lịch sử một điểm/phút qua lần software reboot thực tế này,
+  không thay thế phép thử mất điện đột ngột giữa ghi flash.
+
+3. Độ trễ và timeout
+
+- Trên 3.104 mẫu có ACK: 3.084 qua MQTT, 20 qua HTTP.
+- Tuổi mẫu tại ACK: P50 1.654 ms, P95 2.777 ms, P99 3.775 ms.
+- Có 5 mẫu ACK ở tuổi trên 10 giây; lớn nhất 21.287 ms.
+- 18 mẫu được ACK sau khi từng pending hoặc lỗi trong lượt trước.
+- P99 trên chỉ tính mẫu đã ACK; không bao gồm 20 phút không có mẫu được
+  xác nhận. Không được lấy chỉ số này để kết luận hệ thống không gián đoạn.
+- Quan sát 7 lượt MQTT code=-2, 23 lượt MQTT đang chờ code=-6,
+  8 lượt HTTP code=-3 và 2 lượt HTTP code=-1. Đây là lượt gửi, không phải
+  số mẫu mất độc lập. Số liệu đã khử trùng theo sample ID ở trên.
+
+4. Diễn biến sự cố chính
+
+- 17:53–17:55: MQTT/HTTP bắt đầu có timeout; có thử lại và tái tạo MQTT.
+- 17:55:17.594: ACK cuối trước khoảng gián đoạn dài.
+- 17:56:27.409: firmware gọi WiFi.reconnect(), requested=1.
+- Sau đó Wi-Fi lặp lỗi xác thực/liên kết/bắt tay. Trong cửa sổ quan sát
+  có reason 2: 174 lượt, reason 4: 41 lượt, reason 15: 18 lượt,
+  reason 204: 2 lượt, reason 8: 2 lượt. Reason 8 có cả thao tác disconnect
+  do chính cơ chế recovery, không coi tất cả là AP tự ngắt.
+- 17:58:27, 18:02:27 và 18:10:27: reconnect requested=0. Có backoff
+  240/480/600 giây, nhưng các lần gọi này không khôi phục kết nối.
+- 18:15:17.574: log ghi No fresh telemetry ACK for 1200 sec; rebooting
+  once for this outage. Đây là reboot có chủ đích của firmware, không phải
+  bằng chứng panic, brownout hoặc watchdog tự reset.
+- 18:15:19: boot mới, reset=SOFTWARE; device ID và cấu hình vẫn giữ.
+- 18:15:24.984: Wi-Fi nối lại, IP .48. 18:15:36.919 có ACK HTTP đầu tiên.
+- Từ ACK trước đến ACK sau: 1.219,325 giây, tức 20 phút 19,325 giây.
+- Sau boot còn một khoảng giữa ACK dài 38 giây lúc 18:15:53–18:16:31;
+  sau đó gửi live và gửi bù tiếp tục. Lúc 21:30 lại có một đợt chậm ngắn,
+  HTTP dự phòng nhận ACK rồi quay về MQTT.
+
+5. Backend, SQL và bộ ghi
+
+- 1.114 snapshot theo dõi: 0 lỗi truy vấn SQL, HTTP localhost 200 ở cả
+  1.114 lượt. Không thấy dấu hiệu backend/SQL dừng trong khoảng ESP mất ACK.
+- Outbox quan sát cao nhất 3 event, tương đương một mẫu đang chờ ba
+  consumer; lúc kiểm tra không tồn đọng. Không thấy backlog kéo dài.
+- Serial được ghi liên tục; khoảng cách lớn nhất giữa hai dòng là 2,084
+  giây. Khoảng không có ACK 20 phút không phải do bộ ghi bị dừng.
+- Có một lần software reset thực tế trong cửa sổ; counter bootMessages
+  thô còn đếm cả các dòng BOOT được phát lại bởi log show.
+- Không thấy bằng chứng cạn heap gây sự cố. Không so sánh heap trước khi
+  cấp phát TLS với heap khi MQTT đang chạy để kết luận rò bộ nhớ. Phép đo
+  hiện vẫn chưa đủ để nghiệm thu bộ nhớ 72 giờ.
+- Log modem sleep thực tế ghi mode=0; không chỉ dựa vào thông báo đã gọi
+  WiFi.setSleep(false).
+- Lưu ý trường committed=true của IngestDiagnostics hiện lấy từ
+  HttpServletResponse.isCommitted(): nó là trạng thái gửi response HTTP,
+  KHÔNG phải xác nhận commit số đo SQL. Có dòng HTTP 400 SAMPLE_TOO_OLD
+  cho mẫu ...-19 vẫn ghi committed=true; SQL đối chiếu xác nhận thiếu
+  receipt. Cần đổi nhãn log này để tránh hiểu nhầm khi điều tra.
+
+6. Nguyên nhân đã xác định và giới hạn kết luận
+
+- Sự cố dài nằm ở đường kết nối/phục hồi Wi-Fi của ESP: có lỗi bắt tay,
+  reconnect không thành công và chỉ phục hồi sau software reboot.
+- Điểm yếu của firmware đã thấy rõ: khi reconnect thường không giải
+  quyết được trạng thái này, hiện còn chờ tới 20 phút để reboot toàn bo.
+  Cơ chế này giữ được dữ liệu phút nhưng không giữ tính liên tục live.
+- Chưa đủ bằng chứng chốt tác nhân khởi phát là AP/nhiễu RF, phần cứng
+  ESP hay trạng thái driver/SDK. Không kết luận sai mật khẩu chỉ từ reason
+  xác thực hết hạn; cùng cấu hình đã nối lại sau reboot.
+- Các phép thử trước đã thấy thiếu đoạn TCP ở NIC Windows và lỗi tái
+  hiện khi bỏ Docker khỏi đường MQTT. Kết quả mới không biến các giả
+  thuyết đó thành nguyên nhân chắc chắn, và không đủ để quy lỗi riêng RSC.
+- Nguồn diễn giải mã Wi-Fi: tài liệu chính thức Espressif, Wi-Fi Driver:
+  https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32/api-guides/wifi.html
+- Đã đọc implementation STAClass::reconnect trong core Arduino ESP32
+  3.3.12 tại máy: reconnect trả bool từ kết quả esp_wifi_connect (và có
+  thể trả false ở bước disconnect). Log hiện chưa giữ esp_err_t cụ thể,
+  nên không suy diễn thêm lỗi driver từ riêng requested=0.
+
+7. Ưu tiên sửa tiếp theo
+
+1) Tập trung phục hồi Wi-Fi trên ESP: ghi mã lỗi SDK thực, thêm mức phục
+   hồi driver STA có giới hạn khi reconnect không hiệu quả, giữ cấu hình/
+   MAC/PEAP và chặn xung đột với provisioning. Kiểm chứng trước khi nạp.
+2) Không dùng việc giảm ngưỡng reboot toàn bo làm bằng chứng sửa tận gốc.
+   Cần thử lại đúng tình huống kẹt handshake, đo thời gian có live mới và
+   xác nhận dữ liệu gửi bù qua quá trình phục hồi.
+3) Đổi nhãn committed của HTTP log; tiếp tục đối chiếu receipt khi xác
+   minh dữ liệu. Giữ khác biệt giữa mẫu live 5 giây và lịch sử một phút.
+4) Chỉ bắt đầu nghiệm thu 72 giờ sau bản sửa cuối và các phép thử còn lại.
+   Cửa sổ hiện tại chưa đạt ổn định live dù lịch sử phút đã đầy đủ.
+
+Bằng chứng máy đọc được trong .build/fix-2026-11-21:
+longrun-review-summary.json, longrun-sql-review.json, longrun-events.txt,
+longrun-live.jsonl, longrun-ack-ids.json, longrun-attempt-ids.json và hai
+thư mục serial-1.5.2-dinh-longrun / monitor-1.5.2-dinh-longrun.

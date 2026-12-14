@@ -1,0 +1,142 @@
+KIỂM CHỨNG SAU ĐỔI CÁP/CỔNG USB — 22/11/2026, GIỜ VIỆT NAM
+
+Cập nhật: phép firmware tối giản ở mục 6 đã được người dùng chấp thuận
+và thực hiện; tái hiện lỗi 44.842 ms, đã khôi phục 1.5.6 và xác minh ACK
+lúc 20:21:47.898. Xem MINIMAL-FIRMWARE-RESULT-2026-11-22.txt.
+
+Kết luận: chưa sửa triệt để. Đợt brownout/lỗi checksum trước đó là có
+thật; sau đổi cáp chưa thấy tái hiện trong các cửa sổ đã kiểm tra dưới
+đây. Lỗi TCP và chậm xác nhận dữ liệu vẫn xảy ra, kể cả khi MQTT dừng.
+Do vậy chưa thể quy mọi lỗi trước đây cho nguồn hoặc cho MQTT.
+
+1. MỐC ĐỔI NGUỒN VÀ ĐIỀU KIỆN
+
+Người dùng xác nhận thay cáp và cổng USB khoảng 19:00. Không biết chính
+xác thời điểm thao tác. Log thấy ESP khởi động thành công 19:00:06.813,
+boot 6f7985b3ee1fce8cb637d6352b171ebd. Dùng mốc boot này cho thống kê,
+không tính chuỗi checksum lỗi trước đó thành lỗi sau đổi cáp.
+
+Vẫn firmware 1.5.6, VAN HOA, ESP .16, máy chủ .10. Java PID 16000,
+broker cùng ID bb950a1266f46fbbeb24f836007ee2fbe79500336606b7edf6f4409aaca2ebad.
+RSC IPv4 enabled/operational=true. Không đổi JAR, chứng chỉ hoặc firmware.
+Người dùng không có bo ESP khác, LAN phù hợp, máy tính/USB Wi-Fi khác.
+
+2. THỬ LẠI PHỤC HỒI WI-FI
+
+Lượt 19:05:57–19:10:13 dự kiến 20 disconnect + 20 STA restart, giữ
+tiêu chí cũ: P95 <= 15 giây, tối đa <= 30 giây sau khi có IP.
+
+Đã chạy 7 disconnect; thời gian có IP -> ACK mẫu mới:
+  6.313, 266, 266, 547, 16.641, 13.469, 56.532 ms.
+Lượt 7 vượt 30 giây nên dừng. Kết quả FAILED, P95/max 56.532 ms.
+Không chạy tiếp 13 disconnect còn lại hoặc 20 STA restart; không được
+báo như 40 lượt đã đạt. Không có MCU reset/brownout/checksum lỗi trong
+bài thử. Trình ghi serial được khôi phục lúc 19:10:13.
+
+3. CHẠY TỰ NHIÊN SAU BÀI THỬ
+
+Cửa sổ 19:10:14.336–19:51:32.295, dài 41 phút 17,959 giây:
+  ACK duy nhất:             461 (420 MQTT, 41 HTTP)
+  Tuổi mẫu P95/P99:         4.671 / 14.527 ms
+  Tuổi mẫu lớn nhất:        21.669 ms
+  Khoảng ACK mẫu mới lớn nhất: 37.781 ms; có 2 khoảng > 30 giây
+  Tạo lại phiên MQTT:       11 lần
+  Can thiệp Wi-Fi tự động:  0
+  Brownout/checksum/reset:  0 / 0 / 0
+
+461/461 ID đã quan sát ACK có receipt completed trong SQL thật. Đây
+không phải chứng minh giữ đủ mọi mẫu thô; firmware vẫn gộp mẫu live
+quá hạn và lưu flash một điểm/phút. Các dòng SDK lỗi của cùng một sự
+kiện không được đếm như các sự cố độc lập.
+
+4. ĐỐI CHỨNG HTTP THUẦN RỒI KHÔI PHỤC MQTT
+
+Đã xác thực trước mật khẩu MQTT gốc lưu cục bộ qua broker TLS, client
+ID chẩn đoán khác để không ngắt ESP. Không in mật khẩu/không xoay khóa.
+COM5 được bàn giao cho công cụ ghi riêng. SQL monitor vẫn hoạt động.
+
+HTTP thuần: 19:51:36.563–20:01:36.591, đủ 600,028 giây.
+  111 ACK, tất cả via HTTP; SQL xác nhận đủ 111/111.
+  3 lần TCP connect timeout (-1), 1 lần response deadline (-3).
+  Tuổi mẫu P95/max: 8.682 / 23.425 ms.
+  Thời gian request P50/P95/max: 196 / 3.219 / 9.242 ms.
+  Khoảng ACK mẫu mới lớn nhất 26.995 ms.
+
+Đã khôi phục cấu hình MQTT gốc và xác minh Transport: MQTT. Pha sau:
+20:01:39.487–20:06:39.566, đủ 300,079 giây.
+  55 ACK: 48 MQTT, 7 HTTP dự phòng; SQL đủ 55/55.
+  9 trạng thái -6 là đang chờ/không rõ kết quả, không phải 9 lỗi cuối.
+  1 kết quả timeout -2; 1 lần tạo lại phiên MQTT.
+  Tuổi mẫu P95/max: 4.825 / 15.648 ms.
+  Khoảng ACK mẫu mới lớn nhất 19.100 ms.
+
+Cả hai pha không có brownout/checksum/reset. Cửa sổ dài khác nhau;
+HTTP thường cho phép đọc tối đa 20 giây, HTTP fallback 5 giây. Đây
+không phải so sánh cùng timeout hoặc bằng chứng giao thức nào luôn tốt
+hơn. Tuy nhiên, TCP lỗi khi MQTT đã dừng cho thấy MQTT không phải điều
+kiện cần để tái hiện mọi lỗi TCP. Chuyển hẳn sang HTTP chưa đủ cơ sở.
+
+Trình ghi serial đã phục hồi PID 27360, serial-longrun-part6, từ
+20:06:40. SQL PID 2008 vẫn chạy, không lỗi truy vấn. Sau cửa sổ đối
+chứng, log lúc 20:11 tiếp tục ghi phục hồi Wi-Fi vì mất phản hồi;
+không lấy riêng 5 phút MQTT vừa yên để tuyên bố hệ thống đã ổn định.
+
+5. ĐIỂM ĐÃ XÁC NHẬN VÀ ĐIỂM CÒN MỞ
+
+- Brownout trước thay cáp là bằng chứng nguồn trên bo đã xuống ngưỡng;
+  bootloader đọc 3 lần vẫn khớp reference, không có bằng chứng bị ghi hỏng.
+- Sau thay cáp, chưa thấy brownout ở các cửa sổ thống kê; không bảo đảm
+  mọi nguồn/ổn áp hoặc xung sụt áp ngoài cửa sổ đều đã được loại trừ.
+- TCP và ACK vẫn có lỗi khi MCU không reset, cả ở HTTP thuần.
+- Chưa phân lập được HTTP client/application còn lại, lwIP/Wi-Fi SDK,
+  radio của bo, AP và card Realtek. Bộ đếm discard/error của card PC
+  bằng 0 không đủ loại trừ lỗi đường vô tuyến hoặc driver.
+- Không có bằng chứng mới để vá thêm timeout/reset rồi gọi đó là sửa
+  nguyên nhân. 1.5.6 vẫn DEPLOYED_NOT_ACCEPTED.
+
+6. KẾ HOẠCH FIRMWARE TỐI GIẢN LÚC CHUẨN BỊ (ĐÃ THỰC HIỆN SAU ĐÓ)
+
+Artifact .build/minimal-lan-check-2026-11-22/firmware/MinimalLanCheck.ino.bin
+931.760 byte, SHA256:
+8fa452e1cb2043ed5549badb89cf4b24996d4f8bef7880161b99611d9ba01dc4.
+Đã compile cùng core 3.3.12/FQBN no_ota, kiểm image checksum/hash hợp lệ.
+
+Chỉ dùng Wi-Fi/HTTPClient và cấu hình sẵn có, MAC phần mềm đúng bo;
+gọi GET /api/ingest/time, không gửi nhiệt độ giả. Không chạy cảm biến,
+OLED, MQTT, LittleFS archive hoặc điều phối phục hồi của ứng dụng.
+Đọc identity từ Preferences read-only; chuyển driver sang storage RAM
+trước kết nối. Không có lệnh xóa NVS/flash hay ghi eFuse.
+
+Kịch bản run-prepared.ps1 kiểm hash, xác minh thiết bị, chỉ ghi app tại
+0x10000, chạy tối đa 20 disconnect có giới hạn thời gian rồi trong
+finally ghi lại đúng app 1.5.6 (SHA44ecdb...b7fdf), xác minh dữ liệu và
+khôi phục trình ghi serial. Có tối đa 3 lần thử ghi phục hồi; lỗi phục
+hồi được báo riêng, không giả thành đã khôi phục.
+
+Phép thử này tạm dừng đo/gửi nhiệt độ lên SQL, dự kiến 15–20 phút cả
+nạp và phục hồi; thời gian có thể dài hơn nếu phần cứng/phục hồi lỗi.
+Các mẫu không đo trong thời gian này không thể bù lại. Vì tác động này
+khác với các phép đo vẫn giữ ứng dụng chạy, cần người dùng chấp thuận
+trước khi nạp. Trạng thái tại lúc lập kế hoạch là PREPARED_NOT_DEPLOYED;
+kết quả thực thi và phục hồi đã được cập nhật trong báo cáo riêng.
+
+Nếu TCP lỗi vẫn tái hiện ở bản tối giản, các mô-đun đã bỏ không phải
+điều kiện cần gây lỗi. Nếu bản tối giản đạt, vẫn phải ghép từng mô-đun
+trở lại và so sánh; chưa được kết luận ngay ứng dụng đầy đủ có lỗi vì
+tải, thư viện HTTP và yêu cầu GET khác với đường POST nhiệt độ.
+
+7. BẰNG CHỨNG VÀ KIỂM TRA
+
+.build/firmware-fix-2026-11-22-1.5.6/after-cable-check:
+  wifi-tests/{status,summary,cycles}.json/jsonl và serial gốc;
+  analysis.json, transport-comparison-analysis.json;
+  sql-audit.json (20:11:39), restore-credential-check.json;
+  transport-comparison/{status.json,serial.jsonl,serial.log}.
+.build/minimal-lan-check-2026-11-22:
+  manifest.json, source, binary, compile.log, image-info.txt;
+  collect.py, run-prepared.ps1 (bị chặn nếu thiếu switch xác nhận).
+
+Công cụ đối chứng HTTP/MQTT có 3 kiểm thử host đạt: phục hồi khi thành
+công, phục hồi sau STOP, báo rõ khi thiết bị từ chối phục hồi; log che
+mật khẩu kể cả tình huống thiết bị echo. Các test này dùng boundary
+serial giả, không được trình bày như đã chạy firmware tối giản trên bo.

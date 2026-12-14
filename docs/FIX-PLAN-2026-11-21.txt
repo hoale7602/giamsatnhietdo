@@ -1,0 +1,330 @@
+KẾ HOẠCH KHẮC PHỤC TRUYỀN NHIỆT ĐỘ VÀ PHỤC HỒI KẾT NỐI
+Ngày lập 21/11/2026
+Trạng thái Đang triển khai, backend và firmware 1.5.0 đã lên hệ thống
+Tiến độ và giới hạn kiểm chứng xem docs/FIX-IMPLEMENTATION-2026-11-21.txt
+
+Mục tiêu
+
+Khắc phục các lỗi phần mềm đã xác nhận; xác định và xử lý tác nhân gây
+gián đoạn đường ESP–Wi-Fi–Windows–broker; bảo đảm thiết bị tự phục hồi,
+dữ liệu và trạng thái hiển thị có thể đối chiếu được. Không coi giảm số
+dòng WARN, tăng timeout hoặc reboot tự động là bằng chứng đã sửa nguyên nhân.
+
+“Triệt để” được nghiệm thu theo các điều kiện đo được ở cuối kế hoạch.
+Không thể hứa không bao giờ mất mạng khi router, nguồn hoặc máy chủ ngừng
+hoạt động. Trong các trường hợp đó, hệ thống phải phát hiện đúng, giữ dữ
+liệu trong khả năng bộ đệm và phục hồi theo thời hạn đã kiểm chứng.
+
+Căn cứ là docs/LOG-REVIEW-2026-11-21.txt và các phép đối chiếu Serial,
+broker, SQL, mã nguồn và kiểm thử của đợt rà soát. Thiết bị đang báo bản
+1.4.9, chu kỳ gửi 5 giây. Đường live và lịch sử phải giữ mục đích riêng:
+live phản ánh mẫu mới; bộ đệm hiện tại có độ phân giải một điểm/phút.
+
+Thứ tự thực hiện
+
+Giai đoạn 0 → Giai đoạn 1 → Giai đoạn 2 → Giai đoạn 3 → Giai đoạn 4
+→ Giai đoạn 5. Việc thu log của giai đoạn 1 tiếp tục trong các lần thử sau.
+Chỉ phát hành rộng sau khi vượt đủ điều kiện nghiệm thu. Mỗi nhóm thay đổi
+có một bản build và kết quả kiểm tra riêng để biết thay đổi nào có tác dụng.
+
+GIAI ĐOẠN 0 CỐ ĐỊNH MỐC SO SÁNH VÀ KHẢ NĂNG QUAY LUI
+
+0.1 Lưu manifest bản đang chạy: mã nguồn, JAR, firmware BIN/ELF, SHA-256,
+core ESP32, thư viện, cấu hình phân vùng, broker image digest và cấu hình
+mạng liên quan. Báo cáo không chứa mật khẩu, token hoặc khóa riêng.
+0.2 Sao lưu SQL và kiểm tra khả năng khôi phục trước khi thêm migration.
+Giữ bản firmware đã kiểm chứng, giữ bố cục NVS và danh tính thiết bị.
+0.3 Thiết lập lịch sử phiên bản cho mã nguồn và ghi thay đổi theo từng bản.
+Mỗi lần deploy phải có thời điểm bắt đầu/kết thúc và phiên bản thực nhận
+từ ESP/API; không chỉ dựa tên thư mục build.
+0.4 Lưu mốc hiện có: 89 test backend, 67 test giao diện, 12 test Python,
+static_assert firmware đều qua, nhưng có test tái hiện lỗi chưa sửa.
+Không lấy tổng test PASS làm tiêu chí duy nhất.
+
+Đầu ra: manifest, bản sao lưu, hướng dẫn quay lui và bộ log mốc so sánh.
+Qua giai đoạn khi có thể xác định đúng từng artifact và khôi phục mà không
+xóa Wi-Fi, MAC, device ID, secret hoặc lịch sử SQL.
+
+GIAI ĐOẠN 1 ĐO ĐỦ ĐƯỜNG TRUYỀN VÀ XÁC ĐỊNH TÁC NHÂN MẤT GÓI
+
+1.1 Ghép cùng sampleId qua mọi lượt thử, thêm attemptId cho mỗi lượt HTTP
+hoặc MQTT. Ghi bootId, sequence, transport, phiên kết nối và nguyên nhân
+chuyển trạng thái. Log có giờ máy thu cùng monotonic ESP để tránh ghép sai
+khi NTP chỉnh giờ. Giữ vòng log hữu hạn và loại trùng log show.
+1.2 Tách các mốc: tạo mẫu, xếp hàng, gọi SDK, ghi socket, nhận PUBACK,
+API nhận, chờ khóa SQL, xử lý/commit, xếp ACK, ACK được broker xác nhận,
+ESP nhận ACK ứng dụng. Gắn token publish với requestId, xử lý race khi
+completion đến trước khi hoàn tất gắn token. Log queued khác delivered.
+1.3 Đo toàn bộ thời gian callback và thao tác MQTT stop/start/publish,
+không dừng đo trước phần chờ hàng đợi. Đếm theo số mẫu và số lượt thử,
+không suy ra tỷ lệ lỗi từ INFO được lấy mẫu theo phút.
+1.4 Bắt gói đồng thời ở card mạng Windows và phía broker/container lúc
+tái diễn; thu Serial, ARP, TCP retransmit/reset, DHCP và log AP nếu truy cập
+được. Dữ liệu TLS không cần giải mã để biết SYN, retransmit, FIN/RST và
+thời điểm mất lưu lượng. Phân biệt địa chỉ ESP với địa chỉ NAT Docker.
+1.5 So sánh từng biến, giữ các biến khác cố định: HTTP chính; MQTT; MQTT
+có fallback; cấu hình mạng hiện tại; AP khác; máy chủ qua Ethernet nếu
+có sẵn. Kiểm tra nguồn ESP và xung đột MAC/IP khi có dấu hiệu phù hợp.
+Đường broker không qua Docker chỉ là phép thử cô lập nếu bằng chứng hướng
+tới Docker, không đổi kiến trúc trước khi có kết quả.
+1.6 Lập bảng kết luận theo bằng chứng:
+- SYN không tới card mạng: điều tra ESP/radio/AP/đường tới máy chủ.
+- SYN tới máy chủ nhưng không được trả lời hoặc chuyển tiếp: kiểm tra
+  listener, firewall, interface và đường Docker tại đúng thời điểm lỗi.
+- TCP xong nhưng TLS không tiến triển: đối chiếu lưu lượng hai đầu,
+  tài nguyên, timeout và mã TLS; không mặc định lỗi chứng chỉ.
+- Broker nhận dữ liệu, API nhận chậm: điều tra subscriber, callback/SQL.
+- SQL commit nhanh nhưng ESP nhận ACK muộn: đo từng chặng ACK và xử lý ESP.
+Mỗi kết luận cần dữ liệu hai phía; một snapshot hoặc ping không đủ.
+
+Đầu ra: timeline ít nhất một đợt lỗi tự nhiên và các phép thử có kiểm soát,
+phân bố độ trễ P50/P95/P99 và danh sách nguyên nhân đã loại trừ/chưa loại trừ.
+Qua giai đoạn khi khoanh vùng được chặng gây sự cố hoặc có phép tái hiện
+đủ để kiểm chứng bản sửa. Nếu lỗi tự nhiên chưa tái diễn, tiếp tục sửa các
+lỗi đã biết nhưng giữ mục “nguyên nhân mạng chưa xác định” ở trạng thái mở.
+
+GIAI ĐOẠN 2 SỬA CÁC LỖI BACKEND ĐÃ XÁC NHẬN
+
+2.1 Chặn bản tin làm hỏng callback MQTT.
+Tại MqttTelemetry.java, kiểm tra null, loại trường JSON, giới hạn kích
+thước và thông điệp hợp lệ trước khi dùng. Phân loại lỗi payload, lỗi
+nghiệp vụ và lỗi hệ thống; lỗi payload không thoát callback và không làm
+mất subscriber dùng chung. Không nuốt lỗi JVM nghiêm trọng hoặc báo 200
+cho dữ liệu không hợp lệ. Giới hạn tần suất log gói lỗi.
+
+2.2 Tách lưu số đo/ACK khỏi thông báo bằng outbox bền trong SQL.
+Thêm migration sau V5, gồm event ID, device ID, sample ID, payload bất
+biến, thứ tự, trạng thái xử lý, retry/lease và chỉ mục. Trong cùng SQL
+transaction: lưu số đo, cập nhật receipt/trạng thái thiết bị và tạo event
+duy nhất nếu là live mới. Commit xong mới trả ACK HTTP hoặc publish ACK
+MQTT; callback không chờ WebSocket, Telegram hoặc hàng đợi thông báo RAM.
+
+Worker lấy event theo lô hữu hạn, giữ thứ tự cần thiết theo thiết bị và
+có retry/lease để tiếp tục sau crash. Event lỗi không giữ mọi thiết bị;
+cần trạng thái lỗi và công cụ đối chiếu/xử lý lại. Giới hạn dung lượng,
+tốc độ drain và cảnh báo tuổi event; nếu không thể lưu outbox thì rollback
+transaction, không trả ACK thành công rồi âm thầm bỏ thông báo.
+
+Phân định từng consumer nếu cần: lỗi gửi socket không làm bỏ qua đánh giá
+cảnh báo. Consumer phải chống tác dụng lặp bằng event ID và khóa duy nhất
+cho đợt cảnh báo/người nhận. Xử lý lại event cũ không được làm mới lastSeenAt
+hoặc tạo recovery giả. WebSocket reconnect phải lấy được snapshot từ SQL.
+Không hứa gửi Telegram đúng một lần tuyệt đối khi tiến trình chết giữa
+lúc dịch vụ ngoài nhận tin và lúc ghi nhận kết quả; ghi rõ trạng thái chưa
+chắc chắn và hạn chế lặp. Kiểm thử dùng dịch vụ giả lập.
+
+2.3 Cô lập tác vụ phát hiện mất liên lạc.
+ConnectionAlertEngine có lịch thực thi riêng, không chung với heartbeat
+socket/dọn dữ liệu. Đồng thời rà khóa synchronized và giao dịch chung;
+chỉ tăng số thread không bảo đảm hết chặn. Đặt giới hạn truy vấn/chờ khóa,
+ghi thời gian chờ scheduler và tuổi sweep gần nhất. SQL không khả dụng
+phải báo lỗi hệ thống giám sát, không suy diễn mọi ESP mất Wi-Fi.
+
+2.4 Bảo vệ các cơ chế đang đúng.
+Receipt chống trùng xuyên HTTP/MQTT, ACK chỉ sau commit, hash bất biến,
+receivedAt gốc, kiểm tra quyền khi retry, latest không lùi và backfill
+không thay lastSeenAt. Không mở rộng cửa sổ live 30 giây để che dữ liệu cũ.
+
+Tệp chính: MqttTelemetry.java, TelemetryService.java, TelemetryHub.java,
+ConnectionAlertEngine.java, TelemetryReceipts.java, migration và test liên quan.
+Nhánh Firebase cũ cần được giữ tương thích hoặc báo rõ giới hạn; outbox
+trong SQL không được tuyên bố tạo giao dịch chung với Firebase.
+
+Nghiệm thu:
+- Payload null/sai/cắt dở không ngắt subscriber; gói hợp lệ sau đó vẫn nhận.
+- Giữ worker thông báo 30 giây và làm đầy queue: HTTP/MQTT vẫn commit và
+  ACK theo ngân sách đường ingest; callback không chờ queue/socket.
+- Crash sau commit, trước gửi thông báo: restart vẫn xử lý được event.
+- Crash trước commit: không có ACK 200 hoặc dữ liệu/event nửa giao dịch.
+- Retry hoặc worker chạy lại không tạo thêm bản ghi mẫu/đợt cảnh báo trùng.
+- Tác vụ bảo trì/socket bị giữ không làm trễ sweep khi SQL vẫn hoạt động.
+Các test mô tả lỗi hiện tại được đổi thành test đòi hỏi hành vi đã sửa.
+
+GIAI ĐOẠN 3 SỬA FIRMWARE VÀ CƠ CHẾ PHỤC HỒI
+
+3.1 Một nơi điều phối phục hồi.
+Hợp nhất quyết định retry, MQTT reconnect, tái tạo client, HTTP fallback,
+Wi-Fi reconnect và reboot. Phân biệt các trạng thái: chờ mạng, kết nối
+MQTT, MQTT hoạt động, ACK trễ, HTTP dự phòng, kiểm tra trở lại MQTT và lỗi
+cấu hình/quyền. Mỗi chuyển trạng thái ghi lý do và thời điểm thử kế tiếp.
+SDK vẫn có thể tự reconnect, nhưng phải nằm trong ngân sách/thẩm quyền
+của bộ điều phối; không cho nhiều nhánh đồng thời phá và tạo lại client.
+
+3.2 Sửa cách tính deadline và gửi dữ liệu.
+Tính ngân sách từ lúc bắt đầu thao tác, bao gồm thời gian gọi SDK, chờ
+khóa, connect, write và chờ ACK. Dùng luồng gửi/hoàn tất bất đồng bộ có
+hàng đợi hữu hạn khi phù hợp; một owner quản lý lifetime của MQTT client.
+Không destroy client khi thao tác gửi còn dùng nó. Không mặc định đổi
+publish sang enqueue là đã hết chặn: đo cả thời gian vào SDK và khóa.
+Nếu API SDK không thể hủy an toàn, phải giới hạn bằng cấu hình SDK, tách
+đường đo/OLED và kiểm chứng giới hạn thực tế; không cắt deadline trên giấy.
+
+3.3 Phân biệt ACK trễ với thất bại cuối cùng.
+PUBACK và ACK ứng dụng có trạng thái riêng. Hết ngưỡng độ trễ ghi là
+ACK_PENDING/ACK_LATE, chưa khẳng định mất dữ liệu. ACK hợp lệ đến muộn
+được ghép đúng sampleId và ghi nhận thành công; ACK cũ không đổi payload,
+timestamp hay làm mới trạng thái một mẫu khác. Mất kết nối, server từ chối
+và sai định danh ACK có mã lỗi riêng. Retry không nhân bản outbox SDK.
+Không giải phóng slot rồi để ACK cũ ghi nhầm mẫu mới; kiểm tra race và
+trường hợp application ACK tới trước PUBACK.
+
+3.4 Hiệu chỉnh thời hạn và lịch retry theo phép đo.
+HTTP fallback phải có cơ hội qua ít nhất một RTO TCP ban đầu; dùng 5 giây
+connect làm cấu hình thử ban đầu thay 1,5 giây, rồi kiểm chứng bằng bắt gói.
+Ngân sách write/response và ACK MQTT chốt theo P99 + dự phòng hữu hạn,
+được ghi trong manifest; không tăng đồng loạt theo cảm tính. Giữ chu kỳ
+live mục tiêu 5 giây nhưng không tạo backlog vô hạn khi ACK chậm.
+Ưu tiên mẫu mới ở đường live và chuyển điểm lịch sử đủ điều kiện sang
+backfill; giữ identity cho mọi lượt retry của một mẫu. Nhịp probe phục hồi
+có giới hạn riêng, không bị treo theo backoff gửi tới 60 giây. Sự kiện
+network-ready/subscription-ready đánh thức đúng một lượt thử sớm.
+
+3.5 Fallback có điều kiện và chống chuyển qua lại liên tục.
+Nếu chỉ MQTT/broker lỗi nhưng HTTP có ACK thật, dùng HTTP. Nếu cả hai
+không liên lạc được, xử lý như lỗi đường dùng chung; không lặp đổi giao
+thức như thể đó là hai mạng độc lập. Chỉ trở lại MQTT sau các probe ổn
+định và ACK live mới. Lỗi CA/auth/quyền cần trạng thái cấu hình, không
+reconnect Wi-Fi liên tục. Cooldown tính từ thao tác thực sự hoàn tất.
+Reboot là biện pháp cuối có giới hạn cho một outage, không thay thế sửa lỗi.
+
+3.6 Xác minh bộ đệm và tài nguyên.
+Giữ mức bảo đảm hiện tại: một điểm hợp lệ/phút, tối đa 24 giờ khi còn
+nguồn, đã có giờ và lưu flash thành công. Ghi rõ điểm bị ghi đè/không lưu
+được. Kiểm tra mất nguồn giữa write/rename/ACK, filesystem đầy và đổi giờ.
+Backfill không tranh tài nguyên làm live trễ. Theo dõi heap/largest/stack
+ở cùng trạng thái tải; kiểm tra đầy pending/outbox và qua nhiều chu kỳ lỗi.
+
+Tệp chính: CloudTelemetry.h, TelemetryMqtt.h, TelemetryHealth.h,
+TelemetryFlash.h, ESP32_OLED_Test.ino và tools/test_telemetry_health.cpp.
+
+Nghiệm thu: ACK 4,2 giây được nhận đúng là ACK muộn; không tạo reconnect
+không cần thiết. Một outage có một lịch phục hồi nhất quán. Mạng/phiên
+sẵn sàng trở lại đánh thức gửi mới, không chờ hết backoff dài. Thử liên
+tục không làm treo đo/OLED, mất danh tính hoặc tăng heap/outbox không giới hạn.
+
+GIAI ĐOẠN 4 THỐNG NHẤT TRẠNG THÁI VÀ CHẨN ĐOÁN
+
+4.1 API/FE/OLED phân biệt tuổi liên lạc, tuổi số đo, đường gửi đang dùng,
+đang chờ ACK và lần can thiệp phục hồi. Mẫu đo 25 giây trước vừa nhận
+không được hiển thị như nhiệt độ mới, dù chứng minh có liên lạc gần đây.
+4.2 Kết nối Wi-Fi hoặc MQTT thành công chưa được gọi là “dữ liệu đã phục
+hồi”. Chỉ ACK mẫu live hợp lệ hoặc SQL nhận live mới mới cập nhật chỉ số
+tương ứng. Backfill/duplicate không đóng outage giả.
+4.3 Cảnh báo riêng cho pipeline giám sát/API/SQL và lỗi cấu hình thiết bị.
+Log tổng hợp theo outage kèm bộ đếm; giữ chi tiết để điều tra, không giảm
+log bằng cách giấu lỗi. Không ghi credential, payload nhạy cảm hoặc khóa.
+
+Tệp chính: DeviceConnection.java, Dtos.java, TelemetryHub.java,
+frontend/src/app/models.ts, live.ts và các màn hình trạng thái liên quan.
+
+GIAI ĐOẠN 5 KIỂM THỬ PHẦN CỨNG VÀ TRIỂN KHAI TỪNG BƯỚC
+
+Mỗi kịch bản dưới đây cần log ESP + broker + API + SQL và mốc khôi phục.
+Các phép gây lỗi dùng môi trường thử/thiết bị thử; không cố tình làm đầy
+queue hoặc gửi payload lỗi lên dịch vụ đang phục vụ người dùng.
+
+Kịch bản                         Kết quả phải chứng minh
+ACK trễ/mất/đến sai thứ tự        Đúng mẫu, không ghi trùng, không báo mất dữ
+                                liệu khi chỉ chưa có xác nhận.
+Dừng broker, HTTP vẫn tốt        Chuyển dự phòng; có live mới; trở lại MQTT
+                                ổn định khi broker hoạt động.
+Dừng API, broker vẫn tốt         PUBACK không bị nhầm là đã ghi SQL; retry
+                                có giới hạn, phục hồi khi API sẵn sàng.
+SQL chậm/mất/chờ khóa            Không ACK 200 trước commit; callback có
+                                giới hạn; cảnh báo đúng thành phần lỗi.
+Worker thông báo/socket bị kẹt   ACK ingest không phụ thuộc; event bền được
+                                xử lý sau; sweep tiếp tục khi SQL khỏe.
+Gói sai/null/gói lớn             Subscriber còn sống; thiết bị khác không
+                                bị ngắt theo gói lỗi.
+Mất Wi-Fi/đường IP đen           Không giả hoạt động vì RSSI; không storm
+                                reconnect; tự gửi lại khi đường hồi.
+Mất WAN, LAN còn tốt             Gửi LAN được khi giờ hợp lệ; kiểm tra
+                                khởi động nguội và lấy giờ từ API LAN.
+Restart API/broker/ESP           Receipt/outbox/buffer đúng sau khởi động;
+                                không recovery hoặc cảnh báo lặp giả.
+Mất nguồn khi ghi flash          Không làm hỏng cấu hình/danh tính; buffer
+                                đọc được hoặc báo điểm hỏng rõ ràng.
+Đổi IP LAN/hết DHCP lease        Tìm lại đúng broker đã xác thực theo cơ
+                                chế hỗ trợ, không chấp nhận host giả.
+Hết hạn CA/sai mật khẩu/thu hồi  Báo đúng lỗi; không nối lại Wi-Fi vô ích;
+                                không tự vượt quyền hoặc tắt TLS.
+
+Kiểm thử SQL Server thật cho migration, khóa, timeout và outbox; H2 là
+lớp kiểm tra nhanh bổ sung. Chạy tải ở số thiết bị thực tế cộng mức dự
+phòng đã ghi rõ. Lặp tối thiểu 20 chu kỳ mất/phục hồi cho từng lỗi mạng
+chính; lưu phân bố thời gian, không chỉ một lần thành công.
+
+Chạy 72 giờ trên một bo với tải thường và các khoảng gây lỗi đã đánh dấu.
+Nếu có thêm bo, mở rộng sang một nhóm nhỏ trước khi phát hành toàn bộ.
+Kết thúc phải có bảng so sánh trước/sau cùng điều kiện, nhật ký outage,
+độ phủ lịch sử, độ trễ ACK và xu hướng bộ nhớ. Khoảng chưa quan sát được
+không được điền thành PASS.
+
+TIÊU CHÍ NGHIỆM THU CUỐI
+
+Đây là mục tiêu cần đo, chưa phải kết quả đã đạt. Nếu không đạt, mở lại
+hạng mục tương ứng; không hạ mục tiêu chỉ để chốt công việc.
+
+1. Nguyên nhân đợt mất đường truyền đã được xác định bằng bằng chứng và
+   phép thử trước/sau, hoặc hồ sơ vẫn ghi rõ chưa đóng phần nguyên nhân.
+2. Trong LAN khỏe: P99 tuổi mẫu tại ACK ứng dụng không quá 10 giây;
+   ít nhất 99,9% cửa sổ một phút có live được nhận trong đợt 72 giờ.
+   Tách riêng thời gian chủ động cắt mạng và deploy, vẫn báo tổng downtime.
+3. Tính từ khi LAN và dịch vụ đích đã thực sự sẵn sàng: có ACK live mới
+   trong 15 giây ở ít nhất 95% lượt thử, không lượt nào quá 30 giây trong
+   20 chu kỳ của từng kịch bản phục hồi chính. Nếu vượt, phải có timeline
+   giải thích và sửa trước khi nghiệm thu; không tính từ lúc ESP quyết
+   định retry để che thời gian backoff.
+4. Không ghi trùng mẫu, đổi timestamp gốc, lùi latest hoặc báo recovery
+   bằng duplicate/backfill. Không ACK 200 cho giao dịch chưa commit.
+5. Thông báo bị giữ không giữ đường ACK; restart không mất event đã commit.
+   Các trạng thái chưa chắc chắn ở dịch vụ ngoài phải đối chiếu được.
+6. Với SQL và host hoạt động bình thường, phát hiện thiếu live trong ngưỡng
+   cấu hình cộng tối đa 5 giây, kể cả khi tác vụ socket/bảo trì bị chậm.
+   SQL mất phải hiện lỗi giám sát, không hứa suy ra trạng thái ESP chính xác.
+7. Đủ điểm lịch sử một phút trong phạm vi bảo đảm của buffer; mọi khoảng
+   mất điểm do hết chỗ, flash lỗi hoặc mất nguồn đều được ghi nhận rõ.
+8. Không panic/watchdog ngoài dự kiến, không reconnect storm; heap và
+   largest không giảm liên tục qua các chu kỳ tải tương đương. Stack còn
+   biên an toàn đã đo; OLED/cảm biến vẫn chạy trong lỗi transport.
+9. Toàn bộ test hồi quy qua, test lỗi cũ đã chuyển sang đòi hỏi hành vi sửa;
+   có kết quả bo thật và 72 giờ, không chỉ kết quả build.
+
+PHÁT HÀNH VÀ QUAY LUI
+
+- Build và thử backend trước, migration bổ sung tương thích với firmware
+  1.4.9. Xác nhận backend mới hoạt động với firmware cũ rồi mới nạp bo thử.
+- Đánh số phiên bản riêng cho thay đổi quan sát, backend và firmware;
+  chỉ gộp sau khi đã biết tác dụng từng phần. Không deploy nhiều biến trong
+  lúc lấy mốc so sánh. Không tự đổi mật khẩu/CA/MAC hoặc erase-all NVS.
+- Nếu phải quay lui, giữ SQL/migration bổ sung và các event chưa xử lý;
+  không xóa schema hoặc restore đè lên dữ liệu mới để quay về JAR cũ.
+  Xác minh JAR cũ đọc schema được, xử lý backlog bằng công cụ tương thích
+  và ghi rõ giới hạn thông báo trong thời gian quay lui.
+- Kích hoạt quay lui khi ACK/độ mới xấu hơn mốc, lỗi quyền/dữ liệu,
+  reset bất thường hoặc backlog tăng không kiểm soát. Lưu bằng chứng trước
+  khi đổi bản. Backend/firmware chỉ được gọi là bản ổn định sau nghiệm thu.
+
+HẠNG MỤC CHỐT VÀ PHỤ THUỘC
+
+P0  Manifest, sao lưu, phép đo và timeline                 Giai đoạn 0–1
+P1  Payload làm hỏng callback                             Giai đoạn 2.1
+P1  ACK bị giữ và event thông báo không bền                Giai đoạn 2.2
+P1  Tác nhân gián đoạn đường mạng                         Giai đoạn 1 + sửa
+                                                        theo bằng chứng
+P1  Deadline thực, retry và phục hồi nhiều tầng           Giai đoạn 3
+P2  Scheduler và phân loại độ mới                         Giai đoạn 2.3 + 4
+P1  Gây lỗi, bo thật, soak và phát hành có quay lui        Giai đoạn 5
+
+Mốc bàn giao A: lỗi backend có test tái hiện đã sửa, chưa gọi là hết lỗi mạng.
+Mốc bàn giao B: nguyên nhân đường truyền được kiểm chứng; firmware mới qua
+các chu kỳ mất/phục hồi trên bo thật.
+Mốc bàn giao C: đủ nghiệm thu 72 giờ và bộ bằng chứng trước/sau; phát hành
+bản ổn định kèm danh sách giới hạn còn lại nếu có.
+
+Không chốt ngày hoàn thành toàn bộ trước khi biết thời gian tái hiện lỗi
+mạng. Riêng soak cần tối thiểu 72 giờ thực sau bản sửa cuối ảnh hưởng tới
+đường truyền; chỉnh sửa ảnh hưởng hành vi sẽ bắt đầu lại phép đo liên quan.
+Đã chuyển sang thực hiện theo yêu cầu người dùng. Chỉ đánh dấu hoàn tất
+những hạng mục có bằng chứng trong báo cáo triển khai; các tiêu chí nghiệm
+thu trên vẫn áp dụng cho bản sửa cuối cùng.

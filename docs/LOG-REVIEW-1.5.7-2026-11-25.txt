@@ -1,0 +1,126 @@
+ĐÁNH GIÁ LOG QUA ĐÊM SAU BẢN VÁ 1.5.7 — 25/11/2026, GIỜ VIỆT NAM
+
+KẾT LUẬN
+Chưa đạt tiêu chí production đã dùng trong các lần kiểm thử: phục hồi
+không quá 30 giây. Thiết bị tiếp tục đo và gửi bù lịch sử tốt, nhưng luồng
+live vẫn có gián đoạn nhiều phút và có một lần đổi boot ID ngoài ý muốn.
+Không thể coi việc gửi lại được hoặc lịch sử đủ phút là hết lỗi kết nối.
+
+1. PHẠM VI VÀ NGUỒN DỮ LIỆU
+Từ 13:00:00 ngày 24/11 đến 06:30:52 ngày 25/11: 17,515 giờ. Bắt đầu sau
+toàn bộ cửa sổ kiểm thử chủ động hôm trước. Người dùng xác nhận không
+reset, rút nguồn hoặc ngắt mạng tại cả hai khoảng gián đoạn lớn bên dưới.
+
+Đã đọc receipt/history SQL thật, log API ngày 24/11 đã nén và log hiện tại,
+log/trạng thái Mosquitto. Đã ghi thêm Serial COM5 trong 95 giây, từ
+06:30:05 đến 06:31:40, DTR/RTS false; chỉ gửi log show và cloud status.
+Không reset, nạp firmware, pause broker hoặc thay cấu hình mạng lần này.
+Collector đã dừng và trả COM5. Thiết bị vẫn là 1.5.7.
+
+Không có Serial liên tục suốt đêm: bộ ghi lần trước dừng 12:53 ngày 24/11.
+RAM log của ESP chỉ giữ 40 dòng và mất khi reboot. Không thể suy ra số
+lần retry, ACK ESP nhận, brownout hay reset reason xuyên đêm từ log ngắn.
+
+2. ĐỘ ĐẦY ĐỦ DỮ LIỆU
+- 12.686 receipt trong cửa sổ, tất cả completed; 12.047 accepted_live,
+  639 non-live. Non-live không đồng nghĩa lỗi hoặc mất dữ liệu, gồm dữ
+  liệu lịch sử/không cập nhật điểm live. Không tính tỷ lệ thành công bằng
+  completed/receipt để suy ra toàn bộ các lần ESP đã thử gửi đều thành công.
+- 1.050/1.050 phút trọn vẹn từ 13:00 ngày 24/11 đến hết 06:29 ngày 25/11
+  có điểm lịch sử, tính theo sampled_at và chỉ tính hàng đã nhận trước
+  snapshot. Chưa thiếu phút nào trong cửa sổ; không có nghĩa lưu đủ mọi
+  mẫu thô 2 giây hoặc mọi bản tin live 5 giây.
+- Outbox chưa hoàn tất: 0 tại thời điểm đọc. Các receipt đã kiểm tra không
+  bị kẹt ở trạng thái chưa completed.
+- Lịch sử có điểm nhiệt độ 49,1875 C lúc 19:10:01 ngày 24/11, sau điểm
+  28,0625 C lúc 19:08 và 42 C lúc 19:09, rồi giảm dần. Đây là giá trị
+  thực đã lưu, không dùng nó để kết luận cảm biến sai hoặc môi trường
+  quá nhiệt khi chưa biết điều kiện đo/thử của người dùng. Kiểm tra này
+  không xác nhận độ chính xác hiệu chuẩn của cảm biến.
+
+3. GIÁN ĐOẠN LIVE VÀ KHỞI ĐỘNG LẠI
+Đo khoảng cách giữa các receipt completed, accepted_live, theo đồng hồ
+received_at phía máy chủ; không gọi đây là khoảng giữa ACK đã tới ESP.
+Có 8 khoảng trên 30 giây, trong đó 2 khoảng trên 60 giây:
+
+  24/11 15:10:11.744–15:15:02.610: 290,866 giây (4 phút 50,866 giây).
+  Boot ID đổi từ d7a8ee32... sang 0f3db9ed...; mẫu đầu boot mới seq=3.
+  24/11 18:52:40.569–18:57:16.340: 275,771 giây (4 phút 35,771 giây).
+  Cùng boot 0f3db9ed... trước/sau khoảng thứ hai; thiết bị phục hồi mà
+  không thấy đổi boot ID tại lần đó.
+
+Sáu khoảng còn lại: 53,831; 43,974; 41,270; 39,083; 34,022; 33,932 giây.
+Danh sách có thời điểm và sample ID đầy đủ trong analysis.json.
+
+Các điểm phút 15:11–15:14 vẫn mang boot cũ, được nhận lại 15:18–15:19:
+ESP tiếp tục đo/lưu trong giai đoạn không có live rồi gửi bù sau phục hồi.
+Các điểm phút 18:53–18:56 cũng đã gửi bù 18:57–18:58.
+
+API mở hai connectivity episode sau 120 giây không có telemetry được
+chấp nhận, lúc 15:12:13 và 18:54:41; đóng khi dữ liệu trở lại lúc
+15:15:07 và 18:57:24. Cơ chế phát hiện mất kết nối có hoạt động.
+
+Người dùng xác nhận không thao tác ở cả hai khoảng. Lần đổi boot phù hợp
+ESP khởi động lại khoảng 15:15; chưa có reset reason nên chưa chốt là
+nhánh tự phục hồi, watchdog, panic hay nguồn. Không suy đoán nguyên nhân
+khởi động lại chỉ từ boot ID. Uptime hiện tại khoảng 15 giờ 16 phút phù
+hợp mốc boot mới; không chứng minh toàn bộ thời gian đó truyền liên tục.
+
+4. API VÀ BROKER
+- Broker vẫn cùng container, restartCount=0, OOMKilled=false, không pause;
+  StartedAt 21:47:53 ngày 23/11 giờ Việt Nam. Không thấy broker restart
+  trùng hai sự cố. Đây là trạng thái container, không phải bộ nhớ ESP.
+- Trong cửa sổ 13:00–06:30:52 có 91 dòng thiết lập phiên của đúng client
+  ESP và 87 dòng ngắt: 54 client đóng, 25 exceeded timeout, 8 session
+  taken over. Không diễn giải 91 phiên thành 91 outage độc lập; session
+  takeover có thể là phiên mới thay phiên cũ còn treo, chưa chứng minh
+  có hai bo vật lý hoặc ai đó dùng trùng tài khoản.
+- Không dùng 3.905 dòng EOF không định danh để đếm lỗi ESP: helper kiểm
+  tra TCP cũng tạo kiểu log này, và các dòng đó không gắn client ID ESP.
+- API trong cửa sổ có 0 dòng ERROR, 32 WARN: 18 MQTT ACK timing chậm,
+  12 HTTP SAMPLE_TOO_OLD, 2 cảnh báo mất kết nối. SAMPLE_TOO_OLD gồm 11
+  sample ID riêng biệt; thời gian API xử lý các request này tối đa 113 ms.
+- MQTT ACK timing được log có P95 178 ms, max 1.044 ms. INFO được lấy mẫu
+  khoảng mỗi phút, WARN ghi các lần chậm; không dùng tập log thiên lệch
+  này làm phân phối latency của mọi lần ingest hay mọi ACK về ESP.
+- Log API nhanh và broker không restart làm giảm khả năng hai gián đoạn
+  nhiều phút là do broker crash hoặc controller chạy nhiều phút. Chúng
+  chưa loại trừ lỗi TCP/driver/socket hoặc request chậm trước controller.
+
+5. LỖI VẪN TÁI HIỆN KHI KIỂM TRA LẠI
+Trong 95 giây Serial, đã loại log replay:
+- 14 ACK 200 riêng biệt: 8 MQTT, 6 HTTP; SQL bổ sung khớp completed 14/14.
+- 4 trạng thái MQTT -6 là pending/unknown, không đếm như 4 lỗi cuối.
+- Có 1 broker_ack_timeout (-2), 1 HTTP response deadline (-3),
+  1 TCP connect timeout (-1), MQTT TLS error 32774.
+- 06:30:25 tạo lại MQTT theo final PUBACK deadline; 06:30:29 chuyển HTTP;
+  06:30:44 nhận HTTP ACK; 06:31:09 có live MQTT ACK và trở lại MQTT.
+  Không chủ động gây lỗi trong cửa sổ này; không có MCU reset quan sát
+  được trong 95 giây. Đây là bằng chứng lỗi còn tồn tại ngoài fault test.
+- RSSI được thấy khoảng -55 đến -64 dBm trong log vừa ghi; không đủ để
+  kết luận đường radio không mất gói. Heap tức thời khoảng 38–86 KB,
+  minimum từng ghi nhận 3.320 byte; mức đáy cần theo dõi khi chẩn đoán
+  TLS/memory, nhưng không tự chứng minh leak/OOM hay nguyên nhân reboot.
+
+6. GIỚI HẠN ĐO THỜI GIAN
+Hiệu received_at phía server trừ sampled_at phía ESP cho P50 881 ms,
+P95 2.570 ms, P99 5.922 ms, max 22.259 ms; 34 mẫu có hiệu >=10 giây.
+Tuy nhiên 2.002 mẫu có hiệu âm, thấp nhất -1.525 ms, cho thấy lệch đồng
+hồ giữa hai phía. Các số này chỉ là độ tuổi theo timestamp đã ghi,
+không phải đo latency end-to-end chính xác. Không cắt các giá trị âm về
+0 để tạo phân phối đẹp hơn. Các khoảng live ở mục 3 chỉ dùng server
+received_at nên không phụ thuộc trực tiếp vào hiệu hai đồng hồ này.
+
+7. ĐÁNH GIÁ SỬ DỤNG
+Lưu lịch sử từng phút: kết quả tốt trong cửa sổ kiểm tra, gửi bù hoạt
+động qua cả hai đợt gián đoạn. Giám sát live/độ sẵn sàng: chưa đạt chuẩn
+phục hồi <=30 giây đã đặt; có mất live tự phát nhiều phút và đổi boot ID.
+Vì vậy giữ kết luận chưa đạt production theo tiêu chí này, dù dùng LAN.
+Không có đủ bằng chứng từ log này để chỉ đích danh bo, AP, card Realtek
+hay một nhánh SDK là nguyên nhân ban đầu. Hai thay đổi 1.5.7 có hoạt
+động khi lỗi tái hiện, nhưng chưa loại bỏ nguồn gây mất/chậm kết nối.
+
+Bằng chứng: .build/log-review-2026-11-25/ gồm analysis.json, sql-*.json,
+snapshot-at.json, api-window.log, broker.log, broker-state.txt,
+serial/{serial.log,serial.jsonl,status.json}, direct-delivery.json,
+serial-verification.json và current-*.json. Các script SQL chỉ đọc.

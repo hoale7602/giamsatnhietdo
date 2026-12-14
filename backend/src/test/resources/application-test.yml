@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:thermo;MODE=MSSQLServer;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+app:
+  telemetry-outbox:
+    workers-enabled: false
+  admin-password: TestingAdminOnly!934
+  telemetry-store: test
+  telegram:
+    enabled: false
+    workers-enabled: false

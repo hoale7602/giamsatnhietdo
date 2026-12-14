@@ -1,0 +1,165 @@
+ĐỐI CHIẾU ESP — API — MQTT BROKER — SQL
+Ngày 24/11/2026, giờ Việt Nam (UTC+7)
+
+KẾT LUẬN
+Đã xác nhận hai dạng sự cố: (1) mẫu chưa có receipt SQL hoàn tất ở lần
+đối chiếu và (2) SQL đã lưu mẫu nhưng ESP không ghi nhận ACK. Broker cũng
+ghi nhận phiên ESP quá thời gian chờ, không chỉ là cảnh báo do firmware tự
+suy đoán. Các dữ kiện phù hợp với gián đoạn truyền TCP/TLS giữa ESP và
+máy chủ, kèm chu kỳ phục hồi Wi-Fi/MQTT kéo dài.
+
+Chưa có bằng chứng API treo, SQL nghẽn hoặc broker quá tải là nguồn chính
+của các khoảng mất liên lạc. Không dùng kết quả này để tuyên bố máy chủ
+hoàn toàn vô can: phép thử từ chính PC không đi qua đường vô tuyến ESP,
+và chưa phân lập được ESP/lwIP/SDK, AP hay card/driver/stack mạng Windows.
+Nguyên nhân gốc ở mức thành phần vẫn CHƯA ĐƯỢC XÁC ĐỊNH.
+
+1. PHẠM VI VÀ TÍNH ĐÚNG PHIÊN BẢN
+- Log ESP đối chiếu: attachment bca45b45-b151-461c-af85-a2e216c1efab,
+  Văn bản đã dán.txt; 33.499 dòng. Có phần trùng log trước.
+- Device: de04b987-8036-4a1f-87c1-dd9396e97e9f; firmware 1.5.6.
+- Hai boot ID: c1bbec5e80246ce4af50a397681b96c5 và
+  aff486617151fd8b78d59814ce8e7fe7.
+- Java PID 1840, khởi động 23/11 lúc 21:49:43; JDK 21.0.12.1.
+- JAR SHA256: 07507d25e29b2524508ca045ef5c14792842b4b93b888bc91998b82ee86da04b.
+  Khớp deployment.json của bản connection-policy đã triển khai.
+- Mosquitto 2.1.4, container cambiennhietdo-mosquitto-1.
+- Container khởi động 23/11 lúc 21:47:53; RestartCount=0, không paused,
+  không restarting và không OOMKilled ở lần kiểm tra.
+- Các bộ ghi serial/SQL cũ trong firmware-fix... đã dừng cập nhật từ
+  23/11 khoảng 21:44; không dùng trạng thái RECORDING cũ làm bằng chứng
+  giám sát trực tiếp cho sáng 24/11.
+- Thông tin kích thước file ban đầu báo log API bằng 0 đã được đính chính
+  bằng đọc nội dung trực tiếp. Log API ngày 24/11 có dữ liệu đầy đủ từ
+  00:00; không có cơ sở kết luận ứng dụng mất log sau nửa đêm.
+
+2. SQL: ĐỐI CHIẾU MẪU THẬT
+Đã truy vấn chỉ đọc SQL Server bằng Windows Authentication trong phiên
+ngoài sandbox; không đổi tài khoản, mật khẩu hoặc dữ liệu.
+- 7.258 ID có DELIVERY code=200 trong log: 7.258/7.258 có receipt completed.
+- 17 ID từng có DELIVERY khác 200 nhưng không thấy ACK 200 trong file:
+  1 ID có receipt completed/accepted_live, 16 ID chưa có receipt tại lần
+  truy vấn. Không đồng nhất 16 ID với mất vĩnh viễn toàn bộ số đo sensor.
+- Trường hợp có lưu nhưng không thấy ACK ESP: ...c1bb...-44889.
+  sampled_at: 24/11 10:13:42.609; received_at: 10:14:00.769;
+  completed=true, accepted_live=true. ESP sau đó ghi mẫu hết hạn.
+- Tại snapshot không có outbox pending cho thiết bị và không có request
+  SQL/chuỗi blocking đang hoạt động thuộc database theo truy vấn DMV.
+  Đây là snapshot, không loại trừ mọi lần chờ SQL trước đó.
+- Lịch sử trong đợt gián đoạn 299 giây: đủ 4/4 phút đầy đủ 10:45–10:48.
+  Dữ liệu nhận muộn 153–264 giây; xác nhận thực tế đã có gửi bù lịch sử.
+  Ví dụ seq655: đo 10:45:01.916, nhận sau 264,388 giây; seq684 nhận sau
+  218,334 giây; seq715 sau 190,688 giây; seq744 sau 153,021 giây.
+  Thiết kế flash/lịch sử vẫn một điểm/phút, không bảo đảm mọi mẫu 5 giây.
+
+3. API: LOG, TIẾN TRÌNH VÀ THỬ TRỰC TIẾP
+- Bản chụp log đầu tiên có 656 dòng, trong đó 650 dòng timing MQTT.
+  Tất cả timing MQTT này code=200; ackQueueMs tối đa 0 ms; tổng xử lý
+  lớn nhất 1.072 ms. Log timing có lấy mẫu theo phút và ghi riêng lời gọi
+  chậm >=500 ms; không coi 650 dòng là toàn bộ request.
+- 10:46:26.601: ConnectionAlertEngine mở sự cố mất dữ liệu 120 giây.
+  10:49:38.356: đóng sự cố khi nhận lại mẫu.
+- 11:05:19.461: trong khoảng ESP lỗi HTTP, API vẫn nhận probe MQTT và
+  xếp ACK 200, totalMs=1 ms. Điều này chứng minh backend vẫn xử lý được
+  một lời gọi, không chứng minh mọi gói ACK đều tới ESP.
+- Quan sát bổ sung: 11:22:06 mở một đợt mất dữ liệu mới; 11:24:16.839
+  xử lý probe trong 4 ms; 11:24:22.253 đóng sự cố sau khi nhận mẫu.
+- Thread dump: MQTT callback đang chờ công việc; HTTP workers đang chờ
+  hàng đợi; không thấy deadlock. Các worker outbox có stack đọc SQL ở
+  thời điểm chụp, phù hợp hoạt động polling; không tự coi stack read là
+  bằng chứng SQL bị treo. Heap Java used khoảng 41 MB, committed 96 MB.
+- 30 GET /api/csrf tới localhost: 30/30 HTTP 200; trung vị 5,54 ms,
+  lớn nhất 31,96 ms. IP LAN của chính PC: 30/30 HTTP 200; trung vị
+  4,225 ms, lớn nhất 29,74 ms.
+- Đã rà MqttTelemetry.receive(), acceptSql(), receipt và outbox:
+  application ACK được tạo sau TransactionTemplate hoàn tất commit.
+  Không phát hiện nhánh ACK thành công trước commit ở đường SQL này.
+- MQTT callback xử lý SQL đồng bộ là một điểm giới hạn khi tăng tải,
+  nhưng các bằng chứng hiện tại chưa gắn nó với khoảng gián đoạn nhiều
+  phút đã quan sát. Chưa sửa hoặc triển khai lại backend.
+
+4. BROKER: CẤU HÌNH, TLS, ACL VÀ APPLICATION ACK
+- Cấu hình đọc trong container khớp mqtt/mosquitto.conf trong workspace.
+  Anonymous bị tắt, có password_file và ACL theo username thiết bị,
+  TLS ở 8883, TCP_NODELAY bật; 8884 trên loopback ánh xạ cùng listener.
+- Snapshot CPU khoảng 0,04%, RAM khoảng 4,24 MiB; không thấy dấu quá tải
+  hoặc restart trong trạng thái đã lấy. Không thấy sự kiện backend
+  thermolink-backend mất kết nối trong log broker từ 00:00 tới lần lấy.
+- Ghi nhận nhiều phiên ESP disconnected: exceeded timeout. Ví dụ
+  10:44:29.736, 10:49:14.740, 11:03:58.755, 11:04:33.723,
+  11:05:41.714. Broker đã không nhận đủ control packet trong thời hạn
+  của phiên, không chỉ là lỗi diễn giải ACK phía ESP.
+- Test dùng client ID audit ngẫu nhiên, tránh trùng client ID ESP/backend;
+  credentials hiện có, TLS kiểm tra CA và hostname; chỉ gửi type=probe,
+  không gửi nhiệt độ giả, không đổi cấu hình/ghép thiết bị.
+- 29/29 application probe ACK qua 127.0.0.1:8884: trung vị 12,35 ms,
+  lớn nhất 96,29 ms. 29/29 qua 192.168.1.10:8883: trung vị 12,82 ms,
+  lớn nhất 92,15 ms. Không có probe timeout hay lỗi auth/TLS.
+- Quan sát thụ động ACK của 32 mẫu thật: từ received_at đến ACK về máy
+  kiểm tra trung vị 55,5 ms, lớn nhất 187 ms. Đây là thời gian tới máy
+  kiểm tra, không thay thế thời gian ACK tới ESP.
+- Các phép thử từ PC không đi qua sóng Wi-Fi của ESP, nên chỉ xác nhận
+  listener/TLS/auth/ACL/subscriber/API hoạt động trong cửa sổ thử.
+
+5. HAI NGUỒN LOG DỄ GÂY HIỂU NHẦM
+- tls=32774 là ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT (0x8006), không tự có
+  nghĩa sai chứng chỉ hoặc sai mật khẩu. Cần kết hợp verify flags và
+  quá trình bắt tay; các phép TLS/auth trực tiếp đều đã qua.
+- Broker có nhiều unexpected eof / Protocol error của kết nối chưa có
+  MQTT client ID. Test-LocalMqttBroker() trong scripts/mqtt-local-network.ps1
+  chỉ mở TCP rồi đóng trên hai cổng, watcher gọi khoảng mỗi 30 giây.
+  Hành vi này tạo được loại log EOF TLS đó. Không gán toàn bộ EOF cho
+  ESP hoặc dùng nó để kết luận CA sai; không xác định được nguồn từng
+  kết nối chỉ từ IP Docker NAT 172.20.0.1.
+
+6. PACKET CAPTURE MỚI VÀ GIỚI HẠN
+- Đã chạy capture NIC 180 giây, 11:17:48–11:20:51; sau đó capture mọi
+  lớp mạng 120 giây, 11:22:35–11:24:38; chỉ hai IP .10/.16 và TCP
+  8080/8883, snaplen 96, giới hạn file 32 MB.
+- Cả hai lần đã tự dừng, chuyển đổi pcapng và gỡ đúng hai bộ lọc vừa thêm.
+  Trước khi chạy không có bộ lọc; không thay firewall hoặc cấu hình NIC.
+- Bản NIC chuyển đổi 42 packet; bản mọi lớp 70 packet (7 packet khác
+  nhau sau loại các bản sao ở nhiều lớp). Có khoảng trống sequence và
+  không có đầy đủ bắt tay trong dữ liệu này. Không dùng việc không thấy
+  retransmission trong mẫu nhỏ này để khẳng định đường TCP không lỗi.
+- Bản mọi lớp có gói MQTT/TLS trở lại từ 11:24:15; tại 11:24:22.058 có
+  gói ESP -> PC 434 byte và 11:24:22.181 có gói PC -> ESP 428 byte.
+  Kết quả phù hợp API nhận lại mẫu cùng thời điểm, chưa định vị được
+  chính xác điểm mất gói trong phần im lặng trước đó.
+
+7. NGUYÊN NHÂN ĐÃ KHOANH VÙNG VÀ VIỆC CHƯA THỂ KẾT LUẬN
+Đã xác nhận trực tiếp:
+  A. Phiên ESP không duy trì được trao đổi TCP/TLS/MQTT đều đặn; có lúc
+     timeout cả kết nối HTTP và MQTT, có lúc chỉ nhận ACK rất muộn.
+  B. Broker hết thời gian chờ phiên ESP và firmware lặp phục hồi, có lần
+     reboot; đây là chuỗi cơ chế gây gián đoạn đã có log hai phía.
+  C. Ít nhất một mẫu đã commit nhưng ACK không được ESP xác nhận;
+     nhiều mẫu khác chưa có receipt. Gửi bù theo phút thực sự hoạt động.
+
+Chưa xác nhận:
+  - Thành phần gây ra sự gián đoạn đầu tiên: ESP/SDK/socket, AP, hoặc
+    card/driver/đường mạng của PC. Không khẳng định router/bo bị hỏng.
+  - Không loại trừ toàn bộ tác động của Windows/Docker networking chỉ
+    vì tiến trình Java/Mosquitto vẫn chạy hoặc probe localhost thành công.
+  - Watermark RAM ESP thấp mới cần đo theo thao tác MQTT/TLS; chưa có
+    bằng chứng OOM hay lỗi certificate làm nguyên nhân của các đợt này.
+
+Muốn chốt tới thành phần cần một phép đối chứng cùng điều kiện: endpoint
+độc lập ngoài PC hiện tại, hoặc dấu vết socket/SDK ESP đồng thời trace
+TCP Windows đầy đủ đúng lúc timeout. Giữ nguyên ID mẫu và kiểm tra ACK;
+không tăng timeout, tắt xác thực hoặc hạ kiểm tra ACK để làm hết WARN.
+
+8. BẰNG CHỨNG
+Thư mục .build/api-broker-audit-2026-11-24/ gồm:
+  broker-today.log, broker-focus.log, broker-state.txt,
+  broker-active-config.txt, api-today.log, java-1840-threads.txt,
+  sql-receipts.json, sql-history.json, sql-outbox.json,
+  sql-current-requests.json, live-probes.jsonl, live-probe-summary.json,
+  capture/status.json, capture-all/status.json và các bản ghi TCP.
+Không restart, pause hoặc đổi cấu hình API/broker/SQL/ESP trong lượt này.
+
+Tài liệu gốc dùng giải nghĩa:
+  https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/mqtt-v3.1.1.html
+  https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/error-codes.html
+  https://learn.microsoft.com/windows-server/administration/windows-commands/pktmon-start
+  https://mosquitto.org/blog/2026/11/version-2-1-3-released/

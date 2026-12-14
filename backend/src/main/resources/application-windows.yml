@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: ${SQL_URL:jdbc:sqlserver://localhost:1433;databaseName=TemperatureMonitor;integratedSecurity=true;encrypt=true;trustServerCertificate=true}
+    username: ""
+    password: ""

@@ -1,0 +1,35 @@
+/* Working pages share a shell; only TV mode hides navigation. */
+.monitor-workspace .page { padding: 0; max-width: none; }
+.monitor-workspace .workspace-main > footer { display: none; }
+.monitor-workspace.monitor-wall .sidebar, .monitor-workspace.monitor-wall .topbar { display: none; }
+.monitor-workspace.monitor-wall .workspace-main { margin-left: 0; width: 100%; }
+/* Fit mode is scoped to the dashboard and cleaned up when leaving it. */
+html.monitor-fit-screen, html.monitor-fit-screen body { height: 100%; overflow: hidden; }
+.monitor-fit-screen .monitor-workspace { height: 100dvh; min-height: 0; overflow: hidden; }
+.monitor-fit-screen .monitor-workspace .sidebar,
+.monitor-fit-screen .monitor-workspace .topbar { display: none; }
+.monitor-fit-screen .monitor-workspace .workspace-main { width: 100%; margin-left: 0; }
+.monitor-fit-screen .monitor-workspace .page { height: 100dvh; min-height: 0; }
+.account-menu { position: relative; border-top: 1px solid var(--line); padding-block: 16px; }
+.account-menu summary { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 8px; border-radius: 8px; cursor: pointer; list-style: none; }
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-menu summary:hover, .account-menu[open] summary { background: var(--surface-raised); }
+.account-menu summary > app-monitor-icon { margin-left: auto; color: var(--muted); }
+.account-identity { display: grid; gap: 4px; min-width: 0; }
+.account-identity strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.account-identity small { font-size: 12px; color: var(--muted); }
+.account-options { position: absolute; z-index: 30; bottom: calc(100% - 8px); left: 0; width: max(100%, 220px); padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0003; }
+.account-options a, .account-options button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
+.account-options a:hover, .account-options button:hover { background: var(--surface-raised); }
+.account-options app-monitor-icon { color: var(--muted); }
+@media (max-width: 850px) {
+  .sidebar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .sidebar > .brand { grid-column: 1; grid-row: 1; }
+  .sidebar nav { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; justify-content: space-between; }
+  .sidebar .sidebar-bottom { display: block; grid-column: 2; grid-row: 1; margin: 0; }
+  .sidebar .local-note { display: none; }
+  .account-menu { border: 0; padding: 0; }
+  .account-menu summary { padding: 4px; gap: 8px; }
+  .account-menu .account-identity { display: none; }
+  .account-options { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; width: 240px; }
+}

@@ -1,0 +1,180 @@
+KIỂM CHỨNG TIẾP SAU NẠP 1.5.6 — 22/11/2026, GIỜ VIỆT NAM
+
+Kết luận cập nhật lúc 19:01: Chưa đạt nghiệm thu. Đã bắt được sự kiện
+BROWNOUT (sụt áp) thực tế, sau đó ROM đọc bootloader lỗi checksum và lặp
+reset. Đây là bằng chứng mới về nguồn trên bo; chưa chứng minh mọi lỗi
+TCP trước đó đều do nguồn. Cần ổn định nguồn rồi đo lại cùng firmware.
+Không thể coi việc tắt RSC hoặc chỉ tăng timeout là bản sửa dứt điểm.
+Firmware thiết bị vẫn 1.5.6; không có ghi/xóa flash trong lượt này.
+
+0. BẰNG CHỨNG MỚI: BROWNOUT VÀ KIỂM TRA BOOTLOADER
+
+Log trực tiếp ghi:
+  18:53:54.752  E BOD: Brownout detector was triggered
+  18:53:57.544  TG1WDT_SYS_RESET, rồi csum err và lặp TG0WDT.
+  18:57:12.529  E BOD: Brownout detector was triggered
+  18:57:14.608  BOOT reset=9 (BROWNOUT)
+  18:57:42.181  E BOD: Brownout detector was triggered, rồi csum err.
+
+Theo tài liệu Espressif, brownout là bộ phát hiện điện áp cấp xuống dưới
+mức an toàn. Chưa xác định chính xác phần sụt áp là cáp/cổng USB, đầu
+nối hay ổn áp/bo; cần đổi nguồn vật lý hoặc đo điện áp để phân lập.
+Không tắt brownout, không xóa NVS, không ghi eFuse để che triệu chứng.
+
+Đã bàn giao COM5 có đánh dấu, đọc 3 lần vùng 0x1000..0x8fff (không
+chạm NVS bắt đầu 0x9000), ở 115200 baud. Ba bản 32768 byte giống hệt:
+SHA256 0d1fdbd2255a8e7e04efebd9aefe18cebb86b1cae79c2a7ef83b62b183b0b71e.
+Bootloader 24992 byte khớp hoàn toàn reference, không khác byte nào:
+SHA256 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1.
+esptool image-info xác nhận checksum 0x98 và validation hash hợp lệ;
+flash DIO 80 MHz, 4 MB, JEDEC c4:6016, strap flash 3.3V.
+Do vậy không có bằng chứng nội dung bootloader đã bị ghi hỏng. Không
+được lấy csum err một mình để kết luận flash đã hỏng vật lý.
+
+Chỉ dùng read-flash/flash-id và reset chân EN; không ghi lại bootloader
+hay application. Kiểm tra 12 nguồn firmware trong manifest vẫn khớp.
+Nguồn vật lý cần được kiểm chứng trước một bản vá firmware mới.
+Người dùng đã chọn sẽ đổi cáp và cổng USB; đang chờ xác nhận mốc đổi.
+
+Cập nhật 19:02:39: thiết bị đã lên boot 6f7985b3ee1fce8cb637d6352b171ebd
+và gửi MQTT trở lại; chưa có xác nhận chính xác mốc thay cáp. Đối chiếu
+809 ID đã thấy ACK đều có receipt completed (809/809). Không coi vài
+phút sau khởi động là đã nghiệm thu nguồn hay mạng. Serial PID 22416,
+SQL PID 2008 đang chạy; RSC enabled/operational=true, mạng VAN HOA;
+các container bắt gói tạm đã kết thúc, bộ lọc PktMon đã hoàn nguyên.
+Snapshot SQL trước vẫn giữ riêng ở sql-audit-184942.json.
+
+1. LỖI TỰ PHÁT TRƯỚC CÁC PHÉP ĐỐI CHỨNG RSC
+
+ESP mất ACK trong khoảng 18:14–18:18 trên VAN HOA. Firmware thực hiện
+phục hồi Wi-Fi nhưng chưa lấy lại được đường truyền, rồi tự khởi động
+lại lúc khoảng 18:18:43. ACK MQTT trở lại lúc 18:18:52.282.
+Đây là lỗi tự phát, không phải thao tác ngắt Wi-Fi có kiểm soát trong
+phép RSC sau đó. Boot mới: f27cde56a9d524fae4395038dda994ac.
+
+Các lỗi điều phối đã sửa ở 1.5.6 không giải thích được toàn bộ sự cố
+còn lại. Đặc biệt, tách tác vụ MQTT đã cho phép HTTP hoàn tất ngay cả
+khi SDK MQTT đang dọn phiên; không được suy từ đó rằng đường TCP đã ổn.
+
+2. YÊU CẦU HTTP TỚI ỨNG DỤNG MUỘN
+
+Một lần ngắt/kết nối USB có kiểm soát trên cùng VAN HOA:
+  Yêu cầu ngắt:     18:31:51.560
+  Có IP:           18:31:55.659
+  ACK mẫu mới:     18:32:23.550
+  Sau GOT_IP:      27.891 ms — vượt yêu cầu P95 <= 15 giây.
+
+HTTP rid=bf5fa10f-00000007:
+  ESP báo hết hạn: 18:32:06.850, tổng 5.044 ms, TCP connect 42 ms.
+  Ingest start:    18:32:22.578.
+  Ingest end:      18:32:22.772, status 200, totalMs=193.
+
+Yêu cầu được ứng dụng nhận sau khi ESP đã hết hạn khoảng 15,7 giây.
+Khoảng chậm này xảy ra trước phần được đo bởi IngestDiagnostics; không
+được quy 20 giây đó cho SQL khi SQL/auth/commit của chính yêu cầu này
+đã có thời gian đo riêng ngắn hơn nhiều. Chưa biết chính xác dữ liệu bị
+giữ trước socket máy chủ, trong TCP hay trước khi servlet được gọi.
+
+Ảnh chụp luồng Java lúc 18:50:47, trong khi ESP báo lỗi, cho thấy cả 10
+luồng http-nio exec đang chờ TaskQueue, acceptor/poller chờ I/O; không
+thấy deadlock hoặc cạn luồng HTTP ở ảnh chụp này. Đây là một thời điểm,
+không phải bằng chứng loại trừ mọi lỗi JVM ở mọi thời điểm.
+
+3. ĐỐI CHỨNG RSC TRÊN VAN HOA
+
+Lượt NoRestart dừng vì cấu hình báo tắt nhưng operational chưa tắt.
+Đã hoàn nguyên; không dùng lượt này như số liệu RSC-off hợp lệ.
+
+Lượt hợp lệ 18:41:34–18:48:22: cùng VAN HOA/.10, firmware, boot ESP;
+khởi động card PC ở mỗi pha tắt/bật/tắt; kiểm tra ID broker đầu mỗi pha.
+Pha đo chỉ bắt đầu khi đúng mạng/IP và enabled/operational đúng yêu cầu.
+
+  Tắt lần 1: không có ACK mẫu mới trong 75,093 giây từ lệnh thử,
+             tương ứng 55,120 giây sau GOT_IP. Hủy các chu kỳ còn lại.
+  Bật:       hai chu kỳ sau GOT_IP là 27,750 và 32,453 giây.
+             Hủy sau chu kỳ vượt 30 giây.
+  Tắt lần 2: chu kỳ đầu 7,282 giây; chu kỳ sau không có ACK mẫu mới
+             trong 75,065 giây từ lệnh, 69,134 giây sau GOT_IP.
+
+Đủ ba pha điều khiển nhưng không hoàn tất 9 chu kỳ dự kiến: chỉ 3
+chu kỳ đo được ACK và 2 chu kỳ hết hạn; các chu kỳ chưa chạy không
+được ghi thành đạt. Không có MCU reset trong các bài thử USB này.
+
+Lỗi vẫn có khi RSC thực sự tắt. Chưa đủ để loại trừ driver/card PC hoặc
+ảnh hưởng khác; đủ để bác bỏ kết luận rằng chỉ tắt RSC là đã sửa xong.
+RSC IPv4 enabled/operational đã được xác minh khôi phục true; máy chủ
+trở về VAN HOA/.10 lúc kết thúc. Các thay đổi đều được đánh dấu riêng.
+
+4. GIỚI HẠN BẢN THU GÓI
+
+Hai bản thu 5 phút đã dừng và khôi phục bộ lọc ThermoMQTT ban đầu:
+  tcp-capture:        18:16:08–18:21:08, NIC, 41 packet records.
+  tcp-capture-all-v2: 18:31:10–18:36:10, mọi lớp, 733 appearances,
+                      khoảng 75 packet groups; có SYN và SYN-ACK.
+
+Không được coi appearances ở nhiều lớp là nhiều lần retransmit. Các
+capture còn thiếu dữ liệu của những yêu cầu mà backend đã xác nhận
+nhận; ngay cả handshake thành công ở bản đầu cũng không xuất hiện.
+Do vậy không được dùng sự vắng mặt đó để kết luận AP hoặc ESP làm mất
+gói. Các packet quan sát được đi qua các lớp Windows rất nhanh; không
+đủ cho các packet bị thiếu. Không có bằng chứng từ trace hiện tại để
+kết tội riêng AP, bo hay RSC.
+
+Đã chuẩn bị capture-tcp-complete.ps1: multi-file, header 96 byte,
+chỉ hai IP .10/.16 và hai cổng 8080/8883, tối đa 5 phút. Chế độ này
+loại khả năng ghi đè vòng khỏi phép đo tiếp theo; chưa khẳng định ghi
+đè vòng chính là nguyên nhân trace trước thiếu gói. Helper cần UAC,
+không thay RSC, có kiểm tra capture khác và khôi phục bộ lọc sau đo.
+Phiên này đã thu 18:53:02.879–18:58:03, hoàn nguyên lúc 18:58:07.527.
+330 appearances, có đủ log từ cả 4 CPU Windows; các bản vòng trước chỉ
+có CPU 0. Không dùng các bản trước để quy lỗi từ việc thiếu gói.
+
+Sau reset đọc flash, trace có đầy đủ handshake HTTP/TLS trên flow
+ESP:51596 -> PC:8883. Backend nhận probe rid=030ccb02c0766f47 và tạo
+ACK code 200 trong 2 ms lúc 18:57:20.048. NIC PC gửi dữ liệu TLS ở
+18:57:20.046/.050 rồi retransmit cùng dải sequence ở .306, .617,
+21.221, 22.429, 24.840; không thấy ACK TCP tương ứng từ ESP. Gói cuối
+từ ESP được quan sát lúc 18:57:20.044, trước brownout 18:57:42.181.
+Đây là ACK probe, không được báo như ACK của mẫu nhiệt độ seq=3.
+Đã thu được gián đoạn ở tầng TCP, ngoài bước chờ ACK ứng dụng. NIC TX
+không chứng minh gói đã tới sóng AP/ESP. Cùng sự kiện brownout, cần
+kiểm tra nguồn bo trước khi kết luận các thành phần đường truyền khác.
+
+5. SQL VÀ GIỚI HẠN DỮ LIỆU
+
+Đối chiếu SQL thật lúc 18:49:42, từ boot/nạp 17:19:01 và các log trực
+tiếp liên quan, loại replay:
+  780 ID đã thấy ACK: đủ 780 receipt completed trong SQL.
+  801 ID đã thử gửi: 782 completed, 19 chưa có receipt completed.
+  89 phút trọn vẹn: 3 phút không nhận live; 0 phút thiếu history.
+  telemetry_outbox: rỗng. SQL monitor: không có lỗi truy vấn.
+
+Đây không phải cam kết giữ đủ mẫu thô mỗi 5 giây. Firmware vẫn có cơ
+chế supersede live quá hạn và flash giữ một điểm/phút. Các cửa sổ thử
+lỗi chủ động phải phân biệt với sự cố tự phát; không được giấu chúng.
+
+6. CÔNG CỤ ĐO VÀ LOG TIẾP
+
+Đã sửa thông báo timeout của tools/test_esp_wifi_recovery.py để nói đúng
+75 giây tính từ lệnh thử, thay vì diễn đạt sai thành 75 giây sau GOT_IP.
+Thất bại chưa có ACK từ nay có incompleteCycle với thời gian đã chờ;
+không biến việc chưa đo được latency thành mất quan sát. py_compile đạt.
+Các kết quả cũ giữ nguyên; comparison.json khôi phục mốc từ serial gốc.
+
+analyze-validation.py đã đọc thêm serialSegments từ active-recording,
+không còn chỉ đếm file serial-longrun đầu tiên sau khi bàn giao COM5.
+
+Serial đã khôi phục PID 22416, serial-longrun-part4; SQL PID 2008,
+monitor-longrun. Hai active-recording.json đã cập nhật con trỏ, giữ
+toàn bộ các đoạn cũ và bootId ban đầu, thêm latestBootId/reset event.
+Acceptance tiếp tục NOT_ACCEPTED_WIFI_LATENCY_GATE_FAILED.
+
+Bằng chứng gốc ở .build/firmware-fix-2026-11-22-1.5.6:
+  rsc-paired-v2/comparison.json, từng pha serial/status/cycles/summary;
+  tcp-capture-all-v2/backend-http-window.log và capture hai phía;
+  server-threads-1850.txt; sql-audit.json; release-manifest.json;
+  active-recording.json; các đoạn serial-longrun và monitor-longrun.
+
+Tài liệu chính thức cho chế độ ghi PktMon:
+https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/pktmon-start
+https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/fatal-errors.html#brownout

@@ -1,0 +1,75 @@
+ĐỐI CHỨNG 802.11n TRÊN PC VÀ ARP — 22/11/2026
+
+Kết luận: không có lợi ích nhất quán khi tắt 802.11n trên card PC.
+Thông số card đã khôi phục về HTMode=2, 802.11n, VAN HOA/.10. Chưa
+thấy MAC khác chiếm IP ESP trong cửa sổ ARP; không được coi đó là đã
+loại trừ mọi xung đột IP ở mọi thời điểm.
+
+1. ĐỐI CHỨNG CARD REALTEK
+
+Giữ ứng dụng ESP 1.5.6, boot ee3b01280a2ddb77a8f604486bafad29. Chỉ
+thay thuộc tính HTMode của Realtek RTL8723BE trên máy chủ theo các pha
+tắt/bật/tắt; khởi động card ở mỗi pha. Mỗi pha đo sau khi xác minh
+đúng SSID, BSSID, IP, radio thực tế, broker cùng ID và chứng chỉ không
+đổi. RSC IPv4 enabled/operational=true trong cả ba pha.
+
+Pha 1 off: 20:24:38.063–20:28:40 xấp xỉ, radio 802.11g.
+Pha 2 on:  20:28:53.180–20:32:55.917, radio 802.11n.
+Pha 3 off: 20:33:07.251–20:37:09.808, radio 802.11g.
+Mốc chính xác và thời lượng từng pha nằm trong status.json gốc.
+
+Bỏ 30 giây chuyển tiếp đầu mỗi pha, vẫn giữ thống kê đầy đủ riêng:
+Pha      ACK       Tuổi mẫu P95/max (ms)     Khoảng ACK mới lớn nhất
+off1      40            3.811 / 12.430               17.328 ms
+on        42            2.377 /  2.429                5.759 ms
+off2      42            2.941 /  4.303                6.503 ms
+
+off1 vẫn có 2 kết quả timeout -2 và 8 trạng thái đang chờ -6. -6 không
+phải lỗi kết thúc; không đếm mỗi dòng pending thành một mẫu bị mất.
+on và off2 không có kết quả lỗi/pending trong cửa sổ sau 30 giây.
+Không có MCU reset, brownout hoặc hành động Wi-Fi của ESP trong các
+cửa sổ ổn định. Các snapshot DIAG PUBACK chỉ là một tập con thiên về
+mẫu chậm; không so quantile của chúng như RTT của toàn bộ dữ liệu.
+
+Các cửa sổ ngắn không đủ chứng minh radio nào luôn ổn định; pha off1
+vẫn lỗi còn pha on tốt, nên không có cơ sở giữ PC ở b/g như một bản sửa.
+Tính cả chuyển tiếp, SQL xác nhận tất cả ACK của từng pha: 46/46,
+49/49, 49/49. Không trộn các số này với hàng ACK đã bỏ 30 giây ở bảng.
+
+Hoàn nguyên lúc 20:37:20.852: HTMode=2 và radio 802.11n đã xác minh;
+VAN HOA, BSSID 7c:7b:68:99:bd:b8, .10. Kiểm tra lại 20:41 thấy RX/TX
+72,2 Mbps. RSC IPv4 enabled/operational vẫn true. Không đổi mật khẩu,
+chứng chỉ, JAR hoặc container broker.
+
+2. QUAN SÁT ARP THỤ ĐỘNG
+
+20:33:51.842–20:39:52.268, khoảng 6 phút. Chỉ đọc Get-NetNeighbor cho
+192.168.1.16 trên interface 12, không ping/quét hoặc sửa bảng ARP.
+319 bản ghi có mục hàng xóm đều có MAC 02-42-74-12-4A-EC, đúng ESP.
+13 lần không tìm thấy mục hàng xóm; trong cửa sổ có lần khởi động lại
+card PC để hoàn nguyên. Không có MAC thay thế nào được quan sát.
+
+Đây là bảng ARP của PC, không phải toàn bộ bảng chuyển tiếp của AP;
+chưa đủ loại trừ trùng IP hoặc vấn đề bridge/AP ngoài thời gian đo.
+
+3. KIỂM TRA PHỤ VÀ VÙNG CÒN MỞ
+
+Bộ đếm discard/error của card tại 19:57 là 0. Không lấy số 0 này để
+loại trừ rơi gói vô tuyến hoặc lỗi driver. Power plan Balanced đang
+cấu hình Wireless AC=Maximum Performance, DC=Medium Power Saving;
+chỉ đọc, không thay power plan.
+
+Sau thử card, máy chủ và ESP vẫn tiếp tục ghi. Firmware đầy đủ 1.5.6
+và bản mạng tối giản đều đã tái hiện TCP lỗi; bản tối giản còn khoảng
+219 KB heap khi lỗi. Phép radio b/g phía ESP sau đó cũng thất bại
+ở lượt 13, đã khôi phục 1.5.6 lúc 21:08:41; xem báo cáo tổng hợp
+FINAL-POST-CABLE-DIAGNOSIS-2026-11-22.txt để biết trạng thái mới nhất.
+
+Bằng chứng:
+.build/firmware-fix-2026-11-22-1.5.6/after-cable-check/
+  host-ht-comparison/{status.json,analysis.json,deliveries.json};
+  radio-off1/on/off2.txt, restored-radio.txt;
+  arp-observation/{neighbors.jsonl,status.json};
+  host-adapter-properties.json, wifi-power-plan.txt, sql-audit.json.
+Serial nguồn: serial-longrun-part7, đã loại các khối LOG_BEGIN/LOG_END
+replay trước khi đếm lỗi và ACK.

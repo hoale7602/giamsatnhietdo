@@ -1,0 +1,290 @@
+TIẾN ĐỘ KHẮC PHỤC VÀ KIỂM CHỨNG NGÀY 21/11/2026
+
+Trạng thái
+
+Backend mới và firmware 1.5.5 đã được triển khai. Bản mới thêm phục hồi
+STA có giới hạn, ưu tiên mẫu mới sau ACK muộn và PUBACK callback độc lập;
+đang kiểm chứng trên bo.
+Chưa nghiệm thu toàn bộ kế hoạch hoặc 72 giờ. Xem WIFI-FIX-2026-11-21.txt
+để biết kết quả bản hiện tại. Các phần bên dưới ghi lịch sử triển khai
+1.5.0–1.5.2, không dùng để nhận đạt cho 1.5.5. Phiên dài hạn 1.5.2 phát
+hiện gián đoạn tự phát hơn 20 phút; xem LONGRUN-REVIEW-2026-11-21.txt.
+
+1. Bản sao lưu và cách triển khai
+
+- Lưu mã nguồn gốc, JAR và BIN/ELF gốc cùng manifest SHA-256 vào
+  .build/fix-2026-11-21. Thư mục này được loại khỏi Git.
+- Sao lưu SQL bằng COPY_ONLY và CHECKSUM; RESTORE VERIFYONLY thành công.
+  File: C:\Program Files\Microsoft SQL Server\MSSQL17.MSSQLSERVER\MSSQL\Backup\TemperatureMonitor_pre_fix_20261121.bak.
+- Sao lưu bảng phân vùng/NVS của ESP qua COM5 trước khi nạp. Xác minh
+  app0 ở 0x10000, dung lượng 0x2C0000; NVS ở 0x9000, dung lượng 0x5000.
+- Chỉ nạp ứng dụng tại 0x10000, không ghi bootloader, bảng phân vùng hoặc
+  NVS. esptool xác nhận Hash of data verified. Serial và SQL xác nhận
+  firmware 1.5.2, giữ device ID de04b987-8036-4a1f-87c1-dd9396e97e9f.
+- Backend đã chạy JAR mới, migration V6/V7 thành công. Khi kiểm tra sau triển
+  khai, cả ba consumer outbox có pending=0.
+- Kiểm tra JAR cũ với schema V6 trên SQL Server test: khởi động thành công,
+  MQTT/Telegram tắt. Đây là phép thử tương thích quay lui, không khôi phục
+  đè lên dữ liệu production hoặc xóa migration V6.
+
+2. Các thay đổi backend
+
+- Chặn null/gói JSON sai trước khi truy cập trường; lỗi input không thoát
+  callback dùng chung. Kiểm thử gói lỗi rồi probe hợp lệ kế tiếp.
+- Cả HTTP và MQTT ghi số đo, receipt và event thông báo trong một SQL
+  transaction. ACK chỉ được tạo sau commit; không chạy listener thông báo
+  trong luồng ingest SQL nữa.
+- Thêm telemetry_outbox với ba consumer riêng: cảnh báo nhiệt độ, kết nối
+  và WebSocket. Có thứ tự theo thiết bị, lease/token chống hoàn tất nhầm
+  lease cũ, retry và log backlog. Event đã commit tồn tại qua restart.
+- Giới hạn pending mặc định 60.000 event/thiết bị, tương đương ba event
+  mỗi mẫu. Đầy hàng đợi trả 503 và rollback mẫu, không ACK thành công rồi
+  bỏ sự kiện. Event hoàn tất được dọn theo lô sau một ngày.
+- Tách scheduler kết nối khỏi socket/bảo trì; giới hạn chờ JDBC/JPA và
+  lấy kết nối. Phép thử khóa ghi SQL Server thật xác nhận timeout và không
+  tạo mẫu/receipt khi transaction thất bại.
+- Gắn callback hoàn tất publish ACK trước khi publish để ghi broker-delivered
+  theo request ID, phân biệt với queued. Mốc này vẫn chưa chứng minh ESP
+  đã nhận ACK ứng dụng.
+- Log HTTP có sample ID và tách chờ khóa, receipt, write, outbox, commit.
+  Chế độ start-local.ps1 -Diagnostics bật log chi tiết các chặng này.
+- V7 thêm index phủ truy vấn thống kê outbox, xử lý vòng khóa giữa index
+  ready và PK đã thấy trong system_health. Test SQL Server giữ khóa ghi
+  payload xác nhận truy vấn thống kê vẫn hoàn tất trước khi nhả khóa.
+
+3. Các thay đổi firmware
+
+- Mốc 4 giây là mục tiêu độ trễ; trả ACK_PENDING thay vì báo thất bại cuối
+  khi vẫn chờ trong ngân sách 10 giây. Giữ đúng mẫu và một publish QoS
+  đang theo dõi, không tạo thêm publish ở mỗi lần poll.
+- Ghi lại ACK muộn, thời gian nằm chờ và thời gian gọi SDK. Enqueue vào SDK
+  thay gửi trực tiếp trên worker; thời gian chờ khóa SDK vẫn được đo và
+  tính vào tổng thời gian, không hứa enqueue tuyệt đối không chặn.
+- Tắt MQTT auto-reconnect của SDK; worker điều phối reconnect/recreation.
+  Thời gian thử lại client tăng từ 5 đến tối đa 10 giây; không hủy ngay một
+  handshake đang tiến triển chỉ vì chưa SUBACK trong 5 giây.
+- HTTP dự phòng có connect 5 giây và ngân sách write/response 5 giây,
+  thay connect 1,5 giây/response 2,5 giây. Chuyển dự phòng khi MQTT gián
+  đoạn 10 giây; trở lại MQTT sau probe và ACK live mới.
+- Wi-Fi/session sẵn sàng đánh thức retry. Backoff live trong chế độ MQTT
+  có dự phòng giới hạn 10 giây. Cooldown client tính sau khi stop kết thúc.
+- PUBACK chứng minh broker còn liên lạc được ngay cả khi API không ACK;
+  tránh nối lại Wi-Fi vì lỗi backend đơn thuần. HTTP/MQTT 4xx/5xx được
+  phân biệt với lỗi đường truyền; giữ chặn reboot theo một outage.
+- Lỗi lưu flash không được đánh dấu như đã lưu xong phút đó; thử lại có
+  giới hạn 5 giây. Xóa điểm gửi bù thất bại được ghi log, receipt vẫn bảo
+  vệ lần gửi trùng. Bộ đệm vẫn có hợp đồng một điểm/phút, tối đa 24 giờ.
+- Thêm log DELIVERY cho từng lượt live và công cụ summarize_delivery.py
+  khử trùng theo mẫu, bỏ log show, phân biệt chưa xác nhận với mất dữ liệu.
+- Phép đổi mạng thật phát hiện hồi quy: HTTP fallback sau 10 giây làm
+  điều kiện tìm broker cũ không đạt, gây chậm tìm máy chủ ở địa chỉ mới.
+  Bản 1.5.1 sửa điều kiện này và quét tìm lại sau 5 giây khi đường API
+  không còn đáp ứng hoặc địa chỉ API khác broker. Có kiểm tra chính sách
+  hồi quy bằng C++ trước khi nạp; không xóa cấu hình Wi-Fi/định danh.
+- Bản 1.5.2 kiểm tra ACK đầy đủ trước khi log DELIVERY/cập nhật trạng thái
+  đường truyền. ACK phải có đúng kiểu deviceId/bootId/sequence/timestamp,
+  không dựa riêng HTTP 200 hoặc ép kiểu dữ liệu thiếu. HEALTH bổ sung chế
+  độ modem sleep đọc từ SDK để đối chiếu cài đặt với trạng thái thực.
+
+4. Trạng thái hiển thị
+
+API bổ sung lastSampledAt. API/FE không gọi một mẫu đo từ 25 giây trước
+là dữ liệu mới chỉ vì vừa nhận. Snapshot đến muộn không làm lùi thời điểm
+liên lạc hoặc thời điểm đo đã biết. Backfill/duplicate không làm mới
+lastSeenAt hoặc tạo recovery giả.
+
+Heartbeat gặp lỗi truy cập/transaction SQL gửi trạng thái hệ thống
+UNAVAILABLE chung, không gửi dữ liệu thiết bị hoặc giả định quyền truy
+cập. Giao diện chuyển sang chưa xác định và tự phục hồi khi nhận lại
+snapshot hợp lệ. Test xác nhận không rò dữ liệu hoặc đóng nhầm socket.
+
+5. Kết quả kiểm thử
+
+- Backend: 97 test, 0 failure/error/skipped. Test tái hiện lỗi cũ đã đổi
+  sang yêu cầu hành vi đã sửa; có test lease, rollback và worker bị giữ.
+- SQL Server test riêng: 3 test qua, gồm migration/commit/rollback/lease,
+  timeout khóa ghi và thống kê trong lúc payload bị khóa.
+- Giao diện: 71 test qua, production build qua; 20 asset trong JAR trùng
+  byte với bản build giao diện.
+- Python: 17 test qua. Chính sách C++ firmware biên dịch Xtensa C++17 với
+  -Wall -Wextra -Werror qua.
+- Firmware 1.5.2 compile: 2.132.165 byte sketch, giới hạn app 2.883.584 byte;
+  RAM tĩnh 78.384 byte. BIN nạp 2.132.320 byte. Các header trong build đã
+  đối chiếu mã hiện tại sau khi bỏ chỉ thị #line do Arduino thêm.
+
+6. Đo thật trên VAN HOA
+
+Phiên sau nạp, trước đổi mạng chủ động: 15:04:14–15:17:30 UTC+7.
+156 mẫu đã gửi trong phần ghi trực tiếp đều được ACK; hai mẫu từng chờ
+hoặc lỗi trước ACK. Tuổi mẫu tại ACK P50=1.393 ms, P95=2.657 ms,
+P99=6.023 ms. Có một mẫu 136 ACK ở tuổi 14.768 ms. Số liệu này chỉ gồm
+mẫu đã thử gửi; không phải bảo đảm toàn bộ số đo hoặc 72 giờ không mất dữ liệu.
+
+Đợt lúc 15:08:35–15:09:14:
+- MQTT mẫu 136 chưa có PUBACK, sau đó SDK không gửi được retransmit/ping.
+- Capture phía broker không có payload mới trên flow ESP tương ứng trong
+  khoảng đang chờ. Capture nằm sau proxy Docker, chưa phải đầu Wi-Fi.
+- HTTP cùng mẫu thành công lúc 15:08:49; TCP 18 ms, tổng 148 ms;
+  backend xử lý 55 ms. Receipt và sample ID đối chiếu được.
+- Worker tái tạo MQTT và trở lại MQTT bằng ACK live mới lúc 15:09:14.
+  Không cần Wi-Fi reconnect hoặc reboot trong đợt này.
+
+Kết quả chứng minh phục hồi/dự phòng đã hoạt động trong một đợt lỗi thật.
+Chưa xác định được tác nhân làm flow MQTT ngừng truyền trước đường vào
+broker. HTTP vẫn hoạt động trong đợt này, nên không coi toàn bộ Wi-Fi/LAN
+đã mất. Một lần tự phục hồi không đủ nghiệm thu nguyên nhân hoặc độ bền.
+
+7. So sánh DINH và các việc chưa hoàn tất
+
+Máy chủ chuyển sang DINH lúc khoảng 15:17:38, IP 192.168.1.46, profile
+Private. Broker tự đổi địa chỉ và backend đăng ký lại lúc 15:17:47. API
+localhost trả 200. ESP đã được đổi sang DINH qua Bluetooth, IP 192.168.1.48.
+Khoảng chuyển mạng chủ động được đánh dấu riêng, không nhập lẫn vào độ
+phủ của phiên đo ổn định VAN HOA.
+
+DINH cùng firmware 1.5.0, cửa sổ 15:30:32–15:40:32: 117 mẫu đã thử gửi
+đều được ACK, hai mẫu ACK sau pending/lỗi. Tuổi tại ACK P50=1.495 ms,
+P95=3.019 ms, P99=5.157 ms. MQTT vẫn có đợt ngừng truyền trong khi HTTP
+hoạt động, vì vậy chưa có bằng chứng quy lỗi riêng cho AP VAN HOA.
+
+Sau nạp 1.5.1: Wi-Fi sẵn sàng ở giây uptime 7, xác minh broker mới ở
+giây 23, HTTP live đầu tiên giây 25 và MQTT live giây 36. Khoảng 18 giây
+từ LAN sẵn sàng đến mẫu live đầu tiên chưa chứng minh đạt P95 <=15 giây.
+
+Từ 15:48:54 thử relay TCP Java trên Windows, giữ nguyên TLS/chứng chỉ/
+xác thực, chuyển tiếp tới broker qua loopback để bỏ cổng LAN của Docker.
+Phép thử được dừng sớm sau khi tái hiện lỗi, lúc 15:54:58, tổng khoảng
+6 phút; controller xác nhận restoredBaseMapping=true. Lúc 15:51:27–39,
+mẫu 232 vẫn chậm ACK tới 13.546 ms; relay không nhận thêm byte ESP trong
+phần khoảng chờ, các byte đã nhận đều đã ghi sang upstream. Do đó thay
+cổng LAN Docker bằng relay này chưa loại bỏ độ trễ; chưa kết luận tác
+nhân giữa ESP và đầu nhận Windows hoặc kết nối TLS/SDK trên ESP.
+
+Bộ theo dõi SQL ghi deadlock 1205 lúc 15:47:13. Đồ thị system_health xác
+nhận victim là SELECT thống kê outbox của bộ theo dõi, tranh khóa giữa
+index ready và PK với UPDATE lease của worker. Đây không phải bằng chứng
+ingest mất mẫu. Đã chuẩn bị migration V7 bổ sung index phủ thống kê và
+test SQL Server giữ khóa payload để kiểm tra thống kê không cần đọc PK.
+Cả ba test SQL qua; V7 triển khai production lúc 15:59:46. JAR mới có
+SHA-256 fa4bd37b402cbc7d8d8c041e8bc150511485253a34ef7d0a8e043aa1fc77b920.
+
+Lúc 15:55:51 bộ ghi Serial dừng do Windows chặn rename status.json trong
+chốc lát. ESP không bị reset; SQL vẫn được theo dõi. Đã sửa retry/không
+ngắt ghi Serial khi riêng file trạng thái bị chia sẻ; thêm hai test mô
+phỏng lỗi. Mở lại bộ ghi lúc 15:57:22. Khoảng trống này phải được giữ
+trong báo cáo, không dùng log show để giả thành lưu lượng quan sát mới.
+
+16:01:25–16:10:14: hoàn tất 20/20 chu kỳ broker ngắt 5 giây rồi bật lại,
+cả 20 có ACK ứng dụng MQTT trực tiếp trên ESP. Mốc ready là TCP listener
+broker nhận kết nối mới; không phải probe ứng dụng MQTT. Loại log replay
+và chỉ tính ACK mẫu còn mới (age <10 giây): thời gian có dữ liệu lại
+P50=4.513 ms, P95=4.797 ms, max=4.878 ms; quay về MQTT P50=16.142 ms,
+P95=16.987 ms, max=17.017 ms. Không đánh đồng mốc quay về MQTT với mốc
+dữ liệu phục hồi nhờ HTTP. Kết quả ở broker-recovery/cycles.jsonl và
+summary.json. Đây chỉ là phép thử lỗi broker, không thay toàn bộ ma trận.
+
+16:14:44–16:29:53 thử Mosquitto 2.1.4 trực tiếp trên Windows, cùng phiên
+bản với image Docker. Chỉ giải nén gói chính thức trong thư mục build,
+không chạy installer/cài Windows service. Broker loopback 8884, relay Java
+LAN 8883, cùng TLS/chứng chỉ/tài khoản/ACL. Preflight xác minh CA và tên
+localhost, anonymous bị từ chối, tài khoản backend được chấp nhận, không
+publish. Cổng Docker được tạm bỏ khỏi đường MQTT và tự khôi phục khi hết
+15 phút hoặc dừng sớm. Đã hoàn tất và restoredBaseMapping=true. Lỗi vẫn
+tái hiện lúc 16:16 và trong khoảng 16:25–16:26, cả MQTT và một lượt HTTP
+có timeout. Như vậy Docker không cần có trong đường MQTT để lỗi xảy ra;
+chưa loại trừ ảnh hưởng tài nguyên máy hoặc driver/hệ điều hành chung.
+
+Ghi ICMP chủ động 16:17:55–16:25:19, timeout mỗi lần 500 ms: ESP trả lời
+409/433 lượt (max RTT trong các lượt thành công 230 ms), gateway trả lời
+431/433 (max 21 ms). Không gọi mọi timeout ICMP là mất kết nối toàn phần.
+Gói ping có thể làm thay đổi trạng thái thức của radio, nên đã dừng khi
+PktMon bắt đầu quan sát thụ động; chưa kết luận quan hệ nhân quả từ việc này.
+
+Được người dùng chấp nhận UAC, PktMon ghi 5 phút lúc 16:24:59–16:30:00,
+chỉ IPv4 TCP giữa 192.168.1.48 và 192.168.1.46, port 8883, 128 byte/gói.
+Đã dừng, chuyển pcapng và khôi phục đúng filter ThermoMQTT cũ; Windows
+báo No events lost. File chuyển đổi gắn nhãn Ethernet nhưng frame là Wi-Fi
+802.11/LLC; đã tách header giữ nguyên capture gốc và đối chiếu bằng tcpdump:
+351 frame TCP giải mã được, 0 frame bỏ qua, không thấy cửa sổ TCP bằng 0.
+
+Ví dụ flow ESP port 56228 lúc 16:26:12–15: Windows ACK tích lũy giữ ở
+2727196592; packet ESP đến sau bắt đầu seq 2727197943, thiếu đoạn liên tiếp
+1.351 byte tại đầu nhận, và ACK này lặp lại. Có gói phát lại ở hai chiều.
+Điều này giải thích luồng TCP không cấp đủ byte cho relay/broker, không
+phải bằng chứng SQL đang giữ request MQTT. Cần tách tiếp driver/radio/AP/
+TCP phía ESP; capture tại NIC máy tính chưa tự xác định thủ phạm cuối.
+
+HTTP request 0c2fc3a4-00000059 bị ESP báo quá hạn lúc 16:26:34 nhưng tới
+API lúc 16:26:39.570; backend commit thành công trong 83 ms. Retry cùng
+sample ID được dedup. Đến 16:43:53, đối chiếu hai bộ ghi 1.5.1 (bỏ log
+replay): 652/652 mẫu có ACK quan sát được đều có receipt completed trong
+SQL; thêm 1 mẫu chưa thấy ACK ở ESP cũng đã commit. Đây là các mẫu đã thử
+gửi trong bộ ghi, không chứng minh giữ mọi lần đo hoặc đủ độ phủ 72 giờ.
+
+Driver Realtek RTL8723BE 2024.0.4.208 ngày 26/05/2019 bật RSC IPv4/IPv6.
+Thử tắt riêng IPv4 RSC với NoRestart lúc 16:37:17: cờ cấu hình tắt nhưng
+trạng thái operational vẫn bật, nên phép so sánh không hợp lệ và script
+đã khôi phục IPv4Enabled=true. Chưa dùng thử này để chốt RSC là nguyên
+nhân. Phép thử có nối lại adapter 15 phút đã chuẩn bị, đang chờ chấp nhận
+gián đoạn Wi-Fi; chưa thực hiện. Người dùng không có bo khác hoặc dây/
+cổng LAN phù hợp, nên tiếp tục chẩn đoán trên bo hiện tại.
+
+Rà soát phát hiện DELIVERY được in trước xác minh ACK trong 1.5.1. Các
+ACK trong cửa sổ đối chiếu ở trên đã được SQL xác nhận; vẫn cần sửa vị trí
+log để các phản hồi 200 sai định danh sau này không bị đếm thành công.
+Bản 1.5.2 chuyển xác minh trước log/trạng thái phục hồi, yêu cầu đúng kiểu
+ID/sequence/timestamp và ghi esp_wifi_get_ps thực tế mỗi lần HEALTH.
+Đã compile, đối chiếu bốn header và partition không đổi, nạp app0 Hash
+verified lúc khoảng 16:47. SHA-256 BIN:
+0e3b93b75332cef99c0258b05de6085721e0d2574a4b452b7481fd85f5f31db4.
+Serial và SQL xác nhận 1.5.2, ID cũ, IP .48, ACK MQTT và modem sleep mode=0
+tại các mốc sau nạp. Chưa coi khoảng ngắn này là nghiệm thu độ bền mạng.
+Lúc 16:51, cùng 1.5.2 vẫn có đợt MQTT mất PUBACK; mẫu 102 được HTTP ACK
+ở tuổi 16.828 ms. Log HEALTH trong phiên xác nhận modem sleep mode=0.
+Vì vậy chưa đạt gate tuổi mẫu P99 <=10 giây và chưa đóng lỗi đường TCP.
+
+Chưa hoàn tất:
+- Đo hai đầu ESP/Windows và khoanh vùng tác nhân mất flow MQTT; hiện mới
+  có capture phía broker, Serial, log API và SQL.
+- Các loại lỗi còn lại và chu kỳ phần cứng có kiểm soát, đủ số lần theo
+  kế hoạch; đã hoàn tất riêng 20 chu kỳ broker.
+- Mất nguồn giữa ghi flash và nghiệm thu bộ đệm trên bo thật.
+- Phiên nghiệm thu 72 giờ sau bản sửa cuối. Các bộ ghi hai giờ hiện tại
+  là phép đo vận hành thử, không phải kết quả 72 giờ.
+
+8. Bằng chứng và điều khiển bộ ghi
+
+Thư mục .build/fix-2026-11-21 có baseline-manifest.json,
+release-manifest.json, backend-deployment.json, flash-layout.json,
+firmware-upload.log, backend-verify.log, sql-server-lock-test.log,
+frontend-tests.log, network-test-events.jsonl và các thư mục capture.
+
+serial-1.5.2-dinh-longrun/status.json và
+monitor-1.5.2-dinh-longrun/status.json ghi PID,
+updatedAt và trạng thái. Chúng chỉ được coi đang chạy khi thời gian còn
+cập nhật. Tạo file STOP trong đúng thư mục bộ ghi để dừng; bộ ghi không
+tự khởi động lại khi máy tắt. Cần dừng Serial collector trước khi nạp
+hoặc mở Serial Monitor khác.
+
+Bộ ghi hiện tại đặt thời lượng tối đa 259.200 giây (72 giờ), bắt đầu
+khoảng 16:48 ngày 21/11, nhưng là chẩn đoán dài hạn trong lúc còn khoanh
+vùng lỗi. Nó KHÔNG có nghĩa phiên nghiệm thu 72 giờ sau bản sửa cuối đã
+bắt đầu hoặc đã đạt. Cần giữ và phân loại mọi mốc thử lỗi/ngắt chủ động,
+kiểm tra khoảng trống do máy ngủ/tắt và chạy đầy đủ các gate còn lại.
+
+Các thông số và kết quả trên là mốc triển khai đang kiểm chứng. Chỉ đóng
+kế hoạch sau khi đủ các tiêu chí trong FIX-PLAN-2026-11-21.txt.
+
+9. Cập nhật sau chạy dài hạn, kiểm tra lúc khoảng 21:31–21:42
+
+Xem LONGRUN-REVIEW-2026-11-21.txt cho cửa sổ 16:48:12–21:31:00.
+Người dùng xác nhận để hệ thống chạy liên tục, không tác động lúc lỗi.
+Có sự cố tự phát: ngừng ACK 20 phút 19 giây, reconnect Wi-Fi thất bại,
+ESP tự reboot theo ngưỡng 1.200 giây rồi nối lại. Chưa đạt ổn định live.
+
+3.104/3.104 mẫu đã ACK đều có receipt SQL. Ba mẫu live đã thử gửi chưa có
+receipt; lịch sử một điểm/phút vẫn đầy đủ 282/282 phút nhờ gửi bù.
+Có 19 phút không nhận live; 1.114 lần theo dõi SQL không có lỗi truy vấn,
+HTTP localhost luôn 200. Không dùng lịch sử đầy đủ để kết luận live liên tục.
+Ưu tiên tiếp theo là cơ chế phục hồi Wi-Fi trên ESP và log lỗi SDK thực.
+Không đổi firmware hoặc thiết lập mạng trong lần kiểm tra lại này.

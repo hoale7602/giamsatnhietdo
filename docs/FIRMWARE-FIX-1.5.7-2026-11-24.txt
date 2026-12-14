@@ -1,0 +1,70 @@
+BẢN VÁ PHỤC HỒI ESP 1.5.7 — 24/11/2026, GIỜ VIỆT NAM
+
+KẾT LUẬN: ĐÃ SỬA HAI ĐIỂM KÉO DÀI PHỤC HỒI; CHƯA SỬA DỨT ĐIỂM MẤT KẾT NỐI.
+Firmware 1.5.7 hiện đã nạp trên đúng thiết bị. Không chấp nhận production:
+bài thử phục hồi Wi-Fi thất bại ở lượt 4, mất 32,766 giây sau GOT_IP.
+Không gọi kết quả này là sửa xong nguyên nhân ban đầu.
+
+1. THAY ĐỔI ĐÃ THỰC HIỆN
+- TelemetryHealth.h: phiên MQTT thiếu PUBACK bị đánh dấu stale khi hết
+  deadline ACK cuối 10 giây, thay vì giữ phiên thêm tới 60 giây. Coordinator
+  vẫn thực hiện stop/start qua owner riêng và có cooldown; không hứa stop
+  SDK hoàn tất đúng giây thứ 10.
+- CloudTelemetry.h: khi đã có số đo thực mới trong queue, mẫu live cũ quá
+  10 giây nhường chỗ trước lượt retry tiếp; cắt backoff tại mốc hết hạn.
+  Nếu không có mẫu mới, vẫn giữ hard limit 25 giây và backoff, không busy-loop.
+- Giữ nguyên ID, sampledAt, xác minh application ACK, QoS bookkeeping và
+  lưu flash một điểm/phút. Không tạo số đo giả hoặc biến timeout thành ACK.
+- Thêm regression test test_live_recovery.cpp và chạy ba bộ policy trong
+  test_firmware_host.ps1. API, broker, chứng chỉ và cấu hình adapter không đổi.
+
+2. KIỂM CHỨNG
+- Host harness Wi-Fi và MQTT async + policy C++: PASS ở lượt cuối chạy riêng.
+  Có một lượt harness concurrent trước đó fail assertion thời gian khi build
+  firmware đang chiếm CPU. Không xóa kết quả đó; xem các log host-tests*.
+- Arduino ESP32 3.3.12, huge_app: build PASS, sketch 2.145.501 byte (74%),
+  static RAM 78.424 byte (23%). Upload app tại 0x10000 được esptool xác minh hash.
+- Boot đúng phiên bản, đúng device ID, ba ACK mẫu mới đầu tiên đã xác minh.
+- Ngắt Wi-Fi: dự kiến 5 disconnect + 5 restart, chỉ hoàn tất 4 disconnect;
+  lượt 4 vượt gate nên dừng. P95/max 32.766 ms, không MCU reset ngoài dự kiến.
+  Không chạy 1 disconnect còn lại hoặc 5 restart; không tính là đạt 10 lượt.
+- Tạm pause broker 30 giây/lượt: 3/3 PASS. API vẫn chạy, HTTP fallback và
+  quay lại MQTT đều có application ACK đúng mẫu. Tổng 87 lần GET API đạt 200.
+  Lượt 1: HTTP 22.465 s; MQTT về lại 11.172 s; khoảng ACK lớn nhất 23.616 s.
+  Lượt 2: HTTP 13.612 s; MQTT về lại 12.592 s; khoảng ACK lớn nhất 18.691 s.
+  Lượt 3: HTTP 12.927 s; MQTT về lại 11.901 s; khoảng ACK lớn nhất 18.882 s.
+- ICMP song song 300 lượt mỗi đích, timeout 800 ms:
+  ESP: 23 lỗi/timeout; router: 1 lỗi/timeout.
+  Cửa sổ 2026-11-24T12:48:35.2787961+07:00 đến 2026-11-24T12:53:49.8450107+07:00.
+  Đây là phép đo đường truyền, không phải application ACK. Bao gồm thời gian
+  chủ động pause broker; không chủ động ngắt Wi-Fi trong cửa sổ ICMP này.
+- SQL read-only: 74/74 ID ACK trực tiếp riêng biệt đã thấy có receipt completed.
+  Loại toàn bộ log replay, deduplicate ID. Không suy ra đã lưu đủ mọi mẫu thô.
+- PktMon bổ sung không chạy vì Windows UAC bị hủy. Không có pcap mới từ lượt
+  validation này; bản capture sự cố trước đó vẫn ở esp-packet-watch-2026-11-24.
+
+3. PHẦN CHƯA GIẢI QUYẾT
+Lượt Wi-Fi lỗi vẫn có TCP connect timeout và HTTP response timeout sau GOT_IP,
+đồng thời MQTT TLS timeout. Bản vá xử lý hàng đợi không loại bỏ việc mất/chậm
+gói trên đường ESP–AP–máy chủ. Phép ICMP là bằng chứng bổ sung rằng hiện tượng
+không chỉ xuất hiện trong controller/API; chưa chỉ ra bo, AP hay NIC gây lỗi.
+Không đổi timeout dài hơn, hạ chuẩn kiểm tra dữ liệu hoặc tắt TLS để báo đạt.
+
+Baseline 1.5.6 cũng từng fail cùng gate ở lượt disconnect 7 (56,532 giây),
+xem POWER-AND-TRANSPORT-CHECK-2026-11-22.txt. Các lượt khác thời điểm và số lượng,
+không dùng 32,766 so với 56,532 làm bằng chứng nhân quả bản mới nhanh hơn.
+Giữ 1.5.7 dưới trạng thái bản vá một phần phục vụ kiểm chứng, chưa là release
+đạt production. Cần phép đối chứng mạng/phần cứng trước khi chốt nguyên nhân.
+
+4. ARTIFACT VÀ KHÔI PHỤC
+Thư mục .build/fix-live-recovery-2026-11-24/ chứa source zip, changes.patch,
+host/verification.json, compile-final.log, upload.log, boot-validation.json,
+wifi-validation/, broker-validation/, service-validation/, icmp-validation.jsonl,
+verified-*.json và validation-summary.json. Source hash và image hash trong
+candidate-manifest.json; không đặt manifest thành PASS cho toàn bộ bài thử.
+
+Đã đọc sao lưu nguyên app partition 0x10000, 2.883.584 byte vào rollback-app.bin;
+SHA256 c61379d1489ae5372026e0603d80c9a06e75f5eea1345b06b2d9c07c6be8a4e8.
+Prefix khớp byte-for-byte firmware 1.5.6 trước nạp. NVS, partition table và
+eFuse không bị sửa. Có thể khôi phục app bằng esptool write-flash tại 0x10000
+sau khi đóng Serial Monitor và các collector; không erase-flash/ghi NVS.

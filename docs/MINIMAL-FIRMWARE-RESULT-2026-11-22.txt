@@ -1,0 +1,91 @@
+KẾT QUẢ FIRMWARE MẠNG TỐI GIẢN — 22/11/2026, GIỜ VIỆT NAM
+
+Đã tái hiện lỗi trên bản tối giản: lần kết nối thứ 12 chờ 44.842 ms
+sau khi có IP mới nhận HTTP 200. Firmware 1.5.6 đã được khôi phục và
+nhận ACK mẫu mới lúc 20:21:47.898. Không có bản sửa ứng dụng mới được
+nạp sau phép thử này.
+
+1. PHÉP THỬ ĐÃ ĐƯỢC CHẤP THUẬN
+
+Người dùng đồng ý nạp tạm và chấp nhận khoảng trống đo/gửi nhiệt độ.
+Preflight xác minh đúng UUID và API. Thử nghiệm đánh dấu riêng trong
+network-test-events.jsonl, SQL monitor vẫn chạy.
+
+  20:14:22.440: xác minh thiết bị trước nạp.
+  Bản chẩn đoán 931.760 byte chỉ ghi tại 0x10000; esptool xác minh hash.
+  20:15:23.917–20:19:24.207: thu serial chẩn đoán.
+  Kịch bản tự dừng vì vượt tiêu chí, không cố chạy cho đủ để báo đạt.
+  Bản 1.5.6 gốc 2.144.688 byte được ghi lại tại 0x10000, hash xác minh.
+  20:21:47.898: xác minh đúng thiết bị và ACK mẫu mới sau phục hồi.
+
+Khoảng điều khiển firmware tạm và khôi phục dài khoảng 7 phút 25 giây;
+không dùng nó để đổ lỗi cho mạng trong thống kê vận hành tự nhiên.
+Không xóa NVS/partition, không ghi eFuse; không gửi nhiệt độ giả. Các
+mẫu nhiệt độ không thu trong khoảng chẩn đoán không thể tái tạo lại.
+
+2. NHỮNG GÌ CHẠY TRÊN BẢN TỐI GIẢN
+
+Cùng bo, VAN HOA, phần mềm MAC đã lưu, API .10, Arduino ESP32 core
+3.3.12/ESP-IDF 5.5.5, DIO 80 MHz. Đọc Preferences ở chế độ read-only;
+driver chuyển sang storage RAM trước kết nối.
+
+Chỉ WiFi/HTTPClient tiêu chuẩn và vòng thử kết nối, gọi GET có xác thực
+tới /api/ingest/time. Có header đệm để giữ kích thước request nhỏ tương
+tự telemetry. Không chạy MQTT, cảm biến, OLED, LittleFS history, NTP
+hoặc bộ điều phối telemetry của ứng dụng đầy đủ.
+
+Vẫn dùng Arduino WiFi/NetworkClient/lwIP, SDK Wi-Fi, bộ event/netif của
+core và lệnh esp_wifi_disconnect/connect. Không được kết luận rằng
+mọi phần mềm/SDK đã được loại trừ. GET, thư viện HTTP và nhịp warm-up
+khác với POST nhiệt độ; đây không phải đối chứng tải hoàn toàn giống nhau.
+
+3. SỐ LIỆU
+
+Kế hoạch 20 disconnect, đã hoàn tất 12; 8 lượt sau không chạy vì dừng
+ở ngưỡng lỗi. Sau GOT_IP -> HTTP 200 của từng lượt (ms):
+  177, 148, 648, 121, 197, 61, 127, 120, 253, 253, 3.091, 44.842.
+
+133 probe: 122 thành công, 11 thất bại. Trong 11 thất bại:
+  8 mã HTTPClient -1, mỗi lần khoảng 5.003 ms khi kết nối không thành công.
+  3 mã -11 (read timeout) khoảng 5.026–8.051 ms tổng request.
+Không được diễn giải tên generic "connection refused" của -1 thành
+bằng chứng nhận TCP RST; thời gian cho thấy hết hạn kết nối ở thư viện.
+
+Heap tại các probe lỗi vẫn 218.968–223.244 byte, RSSI -64 đến -69 dBm.
+Không có thông báo brownout trong lượt chẩn đoán. RAM trống lớn không
+giải thích được lỗi chỉ bằng việc ứng dụng đầy đủ còn khoảng 44 KB heap.
+
+4. Ý NGHĨA VÀ GIỚI HẠN
+
+Lỗi này có thể tái hiện mà không có các mô-đun MQTT/cảm biến/OLED/
+archive/hàng đợi telemetry hoặc parser HTTP tự viết của ứng dụng.
+Do đó, sửa tiếp các mô-đun đó không có cơ sở để bảo đảm loại hết lỗi
+TCP đã quan sát. Các sửa điều phối 1.5.6 có thể vẫn đúng và hữu ích,
+nhưng không phải lời giải đầy đủ cho mọi lỗi truyền dữ liệu.
+
+Vùng còn phải phân lập: lớp Arduino NetworkClient/lwIP/Wi-Fi SDK và
+cách tái kết nối chung, radio/nguồn bo, AP và card/driver Realtek của
+máy chủ. Chưa có phép đối chứng phần cứng độc lập để quy lỗi riêng một
+thành phần. Không dùng kết quả này để khẳng định mạng hoặc bo đã hỏng.
+
+Sau khi phục hồi 1.5.6, đã chuẩn bị/chạy đối chứng HTMode tạm trên card
+PC (802.11b/g so với 802.11n) có khôi phục, xem after-cable-check/
+host-ht-comparison. Kết quả đó phải đọc riêng, không sửa kết luận của
+bản tối giản thành một kết luận chắc chắn về driver trước khi có số liệu.
+
+5. TÌNH TRẠNG PHỤC HỒI VÀ BẰNG CHỨNG
+
+Boot mới 1.5.6: ee3b01280a2ddb77a8f604486bafad29.
+Serial PID 15180, serial-longrun-part7; SQL PID 2008. active-recording
+đã cập nhật đúng con trỏ và giữ toàn bộ các đoạn trước.
+
+.build/minimal-lan-check-2026-11-22/run-20261122-201421:
+  analysis.json, diagnostic/serial.jsonl, diagnostic/status.json;
+  flash-diagnostic.log, restore-1.log, restored/status.json, status.json.
+
+Artifact chẩn đoán SHA256:
+  8fa452e1cb2043ed5549badb89cf4b24996d4f8bef7880161b99611d9ba01dc4.
+Artifact 1.5.6 phục hồi SHA256:
+  44ecdb9da016a50c5ca8b99e57f69da8719e43470d482f36fb279cd3ed8b7fdf.
+Manifest chẩn đoán: TEST_FAILED_ORIGINAL_1.5.6_RESTORED.
+Acceptance chung: chưa đạt tiêu chí phục hồi/độ trễ; không báo sửa triệt để.

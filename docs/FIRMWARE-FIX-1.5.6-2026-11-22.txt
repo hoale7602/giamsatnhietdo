@@ -1,0 +1,147 @@
+TRIỂN KHAI SỬA CODE 1.5.6 — 22/11/2026, giờ Việt Nam
+
+TRẠNG THÁI: ĐÃ NẠP; CHƯA ĐẠT NGHIỆM THU ĐỘ TRỄ WI-FI
+Các lỗi điều phối được sửa và kiểm thử có cải thiện cụ thể. Lỗi gửi chậm
+sau nối lại Wi-Fi vẫn tái hiện trên bo thật; không tuyên bố đã sửa triệt để.
+
+1. NHỮNG THAY ĐỔI ĐÃ TRIỂN KHAI
+- TelemetryHealth.h / TelemetryWifi.h:
+  Tách quyết định recovery khỏi thực thi. Chỉ tính ngân sách và thời hạn
+  sau khi thao tác driver thực sự bắt đầu. Có trạng thái Connecting, chờ
+  GOT_IP, disconnect hoặc deadline; không phát tiếp connect trong khoảng
+  đó. Nếu SDK đã có lần nối riêng thì chờ một khoảng có giới hạn và ghi
+  mã SDK. Lỗi chuẩn bị driver không tiêu ngân sách restart đã thành công.
+- TelemetryMqttAsync.h mới:
+  Tác vụ mqtt-owner sở hữu các lệnh start/send/stop từ ứng dụng. Enqueue
+  và destroy bị chặn trong SDK không còn chặn tác vụ gửi HTTP. Callback
+  nội bộ của SDK tiếp tục chạy trong task SDK theo hợp đồng thư viện.
+  Mailbox có giới hạn, kiểm tra nội dung bất biến của mẫu, epoch phiên,
+  giữ ACK đến muộn đúng mẫu và loại kết quả của phiên đã bị thay thế.
+- CloudTelemetry.h:
+  Wi-Fi đợi chủ sở hữu MQTT dừng xong rồi mới can thiệp driver. Nếu đường
+  gửi phản hồi lại trong lúc chờ thì hủy can thiệp chưa thực thi. Phát hiện
+  broker LAN thực hiện thử bất đồng bộ thay vì chờ toàn bộ handshake trong
+  tác vụ gửi live. Chỉ nhận địa chỉ mới sau ACK được kiểm tra.
+- MqttReturn:
+  Probe MQTT cần đủ thời gian trống trước lịch live. Probe quá hạn không
+  được chen trước một mẫu live đã đến hạn.
+- HTTP:
+  Giữ raw HTTP status độc lập với kết quả kiểm tra ACK. HTTP 200 với ACK
+  sai không đánh dấu delivered, nhưng vẫn là bằng chứng host đã phản hồi.
+- Chẩn đoán:
+  Ghi stack còn dư của mqtt-owner; có bảo vệ cuối cùng khi owner kẹt lâu
+  và cả hai đường MQTT/HTTP đều im lặng. HTTP đang hoạt động không bị
+  reboot chỉ vì tác vụ MQTT chậm.
+
+2. BẢN NẠP VÀ PHẠM VI GIỮ NGUYÊN
+- Firmware: 1.5.6; app bin 2.144.688 byte.
+- SHA256: 44ecdb9da016a50c5ca8b99e57f69da8719e43470d482f36fb279cd3ed8b7fdf
+- Chỉ ghi app tại 0x10000. Esptool báo Hash of data verified.
+- Bảng phân vùng được so sánh byte với 1.5.5: giống nhau; không nạp bảng
+  phân vùng, bootloader hay merged image; không erase NVS/eFuse/LittleFS.
+- CA nhúng được đối chiếu với CA đang dùng trước khi nạp.
+- Thiết bị vẫn de04b987-8036-4a1f-87c1-dd9396e97e9f,
+  MAC 02:42:74:12:4A:EC, VAN HOA, IP 192.168.1.16.
+- Máy chủ VAN HOA/Private 192.168.1.10; API và broker tiếp tục hoạt động.
+- Boot hiện tại ae0335c2e249238b151f74796508bbe4, từ lần nạp có chủ động.
+- RSC IPv4 giữ nguyên bật; chưa thay driver/card mạng/router trong lần sửa.
+
+3. KIỂM THỬ CODE
+- Hai bộ kiểm thử C++ policy: PASS bằng compiler Xtensa C++17 với
+  -Wall -Wextra -Werror; bổ sung teardown 8469 ms, quyết định chưa thực thi,
+  driver operation thất bại, probe đến hạn và raw HTTP status/ACK sai.
+- Hai bộ kiểm thử host thực thi C++ trên Windows bằng MSVC: PASS.
+  Header Wi-Fi và async của production được copy nguyên văn. Chỉ ranh
+  giới Wi-Fi/RTOS/SDK được thay bằng fake; ArduinoJson là thư viện thật.
+  Kiểm tra deadline, GOT_IP, chờ core-owned attempt; thread đồng thời,
+  SDK giả lập chặn 400 ms, destroy 8469 ms, caller không bị chặn theo,
+  mẫu bất biến, ACK muộn, epoch cũ và quyền sở hữu lệnh SDK.
+  Đây không phải giả lập được toàn bộ RF, TCP, TLS hoặc phần cứng ESP32.
+- 19 Python test của công cụ: PASS.
+- Đã thêm tools/test_firmware_host.ps1 và tools/firmware_host_tests để
+  chạy lại độc lập. tools/test_mqtt_fallback.ps1 kiểm tra broker pause có
+  tự khôi phục và đo application ACK thay vì chỉ kiểm tra cổng TCP.
+- Backend không được triển khai lại trong đợt này. 98 test backend đã
+  pass ở lần rà soát trước; không dùng chúng thay nghiệm thu ESP qua Wi-Fi.
+
+4. BO THẬT: BA LƯỢT BROKER PAUSE ĐẠT
+Mỗi lượt tạm dừng tiến trình broker 30 giây; API và Wi-Fi vẫn chạy.
+Không phát hiện reboot hoặc Wi-Fi recovery tự can thiệp trong phép thử.
+Container broker được unpause và giữ nguyên ID sau phép thử.
+
+Lượt | HTTP mẫu tươi sau pause | MQTT mẫu tươi sau resume | ACK tươi gián đoạn lớn nhất
+  1  | 14,488 giây             | 22,368 giây              | 19,166 giây
+  2  | 17,826 giây             | 11,846 giây              | 18,056 giây
+  3  | 18,216 giây             | 11,801 giây              | 19,028 giây
+
+Gate định trước: HTTP <=25 giây, MQTT trở lại <=30 giây, khoảng ACK tươi
+<=25 giây, có HTTP tươi trong lúc pause, API luôn trả 200 ở các lần probe.
+Đây là gate của phép broker pause; không thay thế gate Wi-Fi P95<=15 giây.
+
+Bằng chứng R2 được sửa trên bo thật:
+  17:21:51.617: ứng dụng yêu cầu recreate MQTT.
+  17:21:54.441: HTTP ACK mẫu tươi, tuổi mẫu 713 ms.
+  17:21:56.490: SDK mới kết thúc destroy, stopMs=4874.
+HTTP đã gửi thành công khi tác vụ SDK vẫn dừng phiên cũ. Số stopMs dài
+không còn tự có nghĩa tác vụ gửi HTTP cũng đứng cùng khoảng đó.
+
+5. BO THẬT: WI-FI CHƯA ĐẠT — GIỮ NGUYÊN KẾT QUẢ THẤT BẠI
+Kế hoạch 20 disconnect + 20 restart STA đã dừng đúng khi vượt gate:
+- Disconnect 1: từ GOT_IP đến ACK tươi 1765 ms.
+- Disconnect 2: 7391 ms.
+- Disconnect 3: 51234 ms, vượt ngưỡng tối đa 30000 ms.
+Kết quả: FAILED, mới thực hiện 3/40, không phải 40 lượt pass.
+Không có MCU reboot ngoài lần nạp trong phép thử này.
+
+Thử riêng một restart STA để kiểm tra nhánh còn lại:
+- Xác nhận cấu hình/MAC được giữ.
+- GOT_IP 17:35:24.218; HTTP mẫu tươi 17:35:45.192.
+- 20969 ms: nhỏ hơn 30 giây nhưng không đạt gate P95<=15 giây.
+Kết quả vẫn FAILED; không nới gate để đổi thành pass.
+
+ICMP chủ động cùng lượt restart:
+- Trong khoảng GOT_IP đến ACK tươi có 26 cặp probe.
+- AP phản hồi 26/26; ESP timeout 15 lần, thành công 11 lần.
+- ESP bắt đầu trả ping lại lúc 17:35:37.941.
+- GOT_IP vì thế chưa đủ chứng minh đường IP tới ESP đã sẵn sàng.
+- ICMP chủ động có thể làm mới ARP. Dữ kiện này chưa phân biệt được
+  ESP/netif, AP hay đường NIC máy chủ; không kết luận router hoặc bo hỏng.
+
+6. SQL VÀ DỮ LIỆU
+Chốt kiểm tra lúc 17:40:47 trên các đoạn serial đã ghi sau bản mới:
+- Quan sát 144 mã mẫu có ACK 200; 144/144 có receipt completed trong SQL.
+- 146 mã có lần thử gửi; 2 mã chưa có receipt ở lúc chốt. Không đồng nhất
+  điều này với mất mọi mẫu sensor hay mọi mẫu 5 giây; có mẫu hết hạn trong
+  lượt thử Wi-Fi thất bại và có thể có mẫu còn chờ tại mép cửa sổ.
+- Đủ live và history cho 20/20 phút đầy đủ của khoảng SQL đã kiểm tra.
+- Outbox rỗng tại lần kiểm tra. Hợp đồng flash vẫn một điểm/phút;
+  không tuyên bố lưu bền vững toàn bộ mẫu 5 giây khi mất liên lạc.
+
+7. PHẦN CÒN LẠI VÀ VÌ SAO CHƯA KẾT LUẬN ĐÃ SỬA XONG
+Các lỗi điều phối đã có kiểm thử và bằng chứng hoạt động đúng, nhưng
+chưa giải thích được mọi khoảng mất khả năng trao đổi IP sau reconnect.
+Không tiếp tục thay timeout/reset hoặc đổi firmware chỉ để làm ít WARN.
+Cần trace đồng thời TCP 8080/8883 ở NIC, khớp SYN/SYN-ACK/data với log ESP
+để phân biệt đường ESP/AP/NIC và hàng đợi trước tầng ứng dụng máy chủ.
+
+Đã chuẩn bị capture-tcp.ps1/decode-capture.py: giới hạn 5 phút, đúng hai
+IP hiện tại, hai cổng, snaplen 96 đủ header TCP trong frame Wi-Fi thô,
+giới hạn tệp 32 MB, preflight không đè capture khác và khôi phục bộ lọc cũ.
+Chưa có capture mới: Windows báo UAC bị hủy khi mở helper. Đây là yêu
+cầu quyền quản trị của Windows PktMon, không phải rejection của auto-review.
+Đang chờ người dùng báo có thể bấm Yes để mở lại UAC; không coi thời gian
+chờ hay việc chưa trả lời là chấp thuận cấp quyền.
+
+8. GHI LOG TIẾP TỤC
+- Bắt đầu phiên ghi mới khoảng 17:39:18 ngày 22/11/2026, thời lượng
+  259200 giây (72 giờ), dự kiến đến khoảng 17:39 ngày 25/11/2026 nếu
+  máy tính và tiến trình tiếp tục chạy.
+- Serial PID 17680; SQL PID 2008 ở thời điểm tạo phiên.
+- Thư mục: .build/firmware-fix-2026-11-22-1.5.6/serial-longrun và
+  monitor-longrun. active-recording.json gốc đã trỏ tới phiên này.
+- Acceptance: NOT_ACCEPTED_WIFI_LATENCY_GATE_FAILED.
+- Các log/summary thất bại, các phiên 1.5.5, baseline nguồn và binary
+  rollback được giữ nguyên. Các cửa sổ nạp/thử lỗi có đánh dấu riêng.
+
+Bằng chứng, binary, manifest, source và patch nằm tại:
+  .build/firmware-fix-2026-11-22-1.5.6/

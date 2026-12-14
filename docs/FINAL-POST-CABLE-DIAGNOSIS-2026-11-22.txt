@@ -1,0 +1,119 @@
+KẾT LUẬN CHẨN ĐOÁN SAU ĐỔI CÁP — 22/11/2026 (GIỜ VIỆT NAM)
+
+Lỗi truyền dữ liệu CHƯA ĐƯỢC SỬA TRIỆT ĐỂ. Các thử nghiệm đã thu hẹp
+nguyên nhân, nhưng chưa đủ bằng chứng quy lỗi cho một thành phần duy nhất.
+Firmware hiện tại là 1.5.6 gốc, không giữ các cấu hình radio thử nghiệm.
+Trạng thái nghiệm thu vẫn DEPLOYED_NOT_ACCEPTED.
+
+1. KẾT QUẢ TỪNG KIỂM TRA
+
+- Nguồn: trước đổi cáp có brownout trực tiếp lúc 18:53:54, 18:57:12,
+  18:57:42. Người dùng đổi cáp/cổng USB khoảng 19:00. Các cửa sổ kiểm
+  tra sau đổi cáp không ghi nhận brownout; TCP vẫn lỗi. Vì vậy nguồn
+  là một lỗi có thật, nhưng không giải thích hết lỗi còn lại.
+- Bootloader: ba lần đọc cùng 32 KiB đều trùng nhau, phần bootloader
+  trùng bản tham chiếu có checksum/hash hợp lệ. Chưa thấy chứng cứ
+  nội dung bootloader bị hỏng; không ghi lại bootloader hoặc eFuse.
+- 1.5.6 sau đổi cáp: 7/40 lượt phục hồi dự kiến đã hoàn tất trước khi
+  dừng ở lỗi; lượt 7 cần 56.532 ms sau GOT_IP mới có ACK mẫu mới.
+- Vận hành tự nhiên 19:10:14–19:51:32: 461 ACK, SQL đủ 461/461;
+  khoảng cách ACK lớn nhất 37.781 ms, hai khoảng vượt 30 giây.
+- HTTP-only 10 phút: 111 ACK HTTP; vẫn có ba lỗi kết nối TCP và một
+  lỗi chờ phản hồi. Không cần MQTT hoạt động để tái hiện mọi lỗi TCP.
+  Cửa sổ MQTT sau đó 5 phút có 55 ACK (48 MQTT, 7 HTTP dự phòng).
+  Hai cửa sổ khác thời lượng/read-timeout, không phải so sánh hiệu năng
+  hoàn toàn tương đương để khẳng định giao thức nào luôn tốt hơn.
+- Firmware tối giản được người dùng chấp thuận: bỏ MQTT, cảm biến,
+  OLED, LittleFS, NTP, scheduler telemetry, parser HTTP tự viết; chỉ
+  dùng WiFi/HTTPClient chuẩn. Đã hoàn tất 12/20 lượt, lượt 12 cần
+  44.842 ms từ GOT_IP tới HTTP 200. 133 probe, 11 lỗi; khi lỗi còn
+  218.968–223.244 byte heap. Không có brownout trong lượt này.
+  Đã phục hồi 1.5.6, ACK mới lúc 20:21:47.898. Khoảng thiếu nhiệt độ
+  do thử nghiệm được đánh dấu riêng, không thể tái tạo các mẫu đó.
+- HTMode trên PC: off/on/off, mỗi pha khoảng 4 phút; pha off đầu vẫn
+  có timeout, on và off cuối tốt. Không có cải thiện nhất quán khi tắt
+  802.11n. Hoàn nguyên HTMode=2 lúc 20:37:20.852; RSC vẫn enabled.
+- ARP 6 phút: 319 bản ghi đúng MAC ESP, 13 lần không có mục hàng xóm
+  trong cửa sổ có restart card. Không thấy MAC thay thế; chỉ là bằng
+  chứng trong cửa sổ đo, chưa loại trừ mọi lỗi AP/bridge/trùng IP.
+- ESP 802.11b/g: bản đầy đủ 1.5.6-bgtest, cấu hình radio chỉ trong RAM,
+  xác minh mask 0x3 tại GOT_IP. Hoàn tất 12/40, lượt 13 đã có IP lúc
+  21:05:06.448 nhưng không có ACK mẫu mới trong 70.860 ms tiếp theo;
+  kịch bản dừng ở hạn 75 giây từ yêu cầu. Đây là thời gian chờ tối
+  thiểu đã quan sát, không phải độ trễ của một ACK thành công.
+  Không chạy các lượt STA restart còn lại. Không có reset ngoài dự
+  kiến. Thử nghiệm thất bại, không tích hợp thay đổi b/g vào mã gốc.
+
+2. NGUYÊN NHÂN: ĐIỀU ĐÃ BIẾT VÀ CHƯA BIẾT
+
+Các lỗi điều phối ứng dụng đã sửa trong 1.5.6 là có cơ sở: ngân sách
+kết nối Wi-Fi bắt đầu sai thời điểm khi MQTT stop bị chặn; tranh chấp
+trạng thái đang kết nối của core; thao tác enqueue/destroy MQTT chặn
+luồng gửi; ưu tiên probe gây chậm dữ liệu mới; xử lý trạng thái HTTP
+và ACK muộn. Kiểm tra host và phép pause broker cho thấy các nhánh
+đó hoạt động theo tiêu chí, nhưng phép phục hồi Wi-Fi thực vẫn trượt.
+
+Bản tối giản vẫn lỗi nên MQTT/cảm biến/OLED/archive/scheduler riêng
+không phải điều kiện bắt buộc để lỗi TCP này xuất hiện. Đây là lý do
+các lần sửa ứng dụng có thể đúng ở nhánh cụ thể mà chưa tạo cải thiện
+toàn hệ thống như mong đợi. Không được suy thành mọi code đều vô can.
+
+Phần chung còn lại gồm Arduino NetworkClient/lwIP/Wi-Fi SDK và cách
+tái kết nối, radio/nguồn bo, AP, card/driver Realtek và đường TCP vào
+máy chủ. Có IP và RSSI tốt chưa bảo đảm một phiên TCP sẽ truyền được.
+Chưa có đối chứng bo/card/endpoint độc lập nên chưa chốt thủ phạm.
+Không có cơ sở nói chắc Wi-Fi nhà người dùng hỏng hoặc bo đã hỏng.
+
+Packet trace từng thấy máy chủ phát lại dữ liệu TCP chưa được ESP ACK;
+đây chỉ là quan sát tại NIC PC, chưa chứng minh AP đã chuyển tiếp hoặc
+ESP đã nhận qua vô tuyến. Có request tới servlet muộn nhưng xử lý
+servlet chỉ khoảng 193 ms; chưa có bằng chứng SQL chặn request đó
+20 giây. Không dùng snapshot Java rảnh để loại trừ server mọi lúc.
+
+3. TRẠNG THÁI KHÔI PHỤC ĐÃ XÁC MINH
+
+1.5.6 gốc, app 2.144.688 byte, SHA256:
+44ecdb9da016a50c5ca8b99e57f69da8719e43470d482f36fb279cd3ed8b7fdf
+Chỉ ghi app tại 0x10000; esptool xác minh hash. Không xóa NVS, không
+ghi eFuse, không đổi partition. Mã nguồn production khớp manifest.
+ACK gốc mới: 21:08:41.318; boot 15633ccaaf5f69f41351b464d1124ab5.
+VAN HOA, API 192.168.1.10:8080, ESP 192.168.1.16; MQTT hoạt động.
+PC HTMode=2, radio 802.11n, RSC IPv4 enabled/operational true; broker
+container gốc vẫn chạy. Các thay đổi b/g thử nghiệm không được giữ.
+Serial PID 12972, serial-longrun-part8; SQL recorder PID 2008 tiếp tục
+chạy, snapshot gần thời điểm chốt báo cáo ghi sqlErrors=0.
+
+SQL đối chiếu lúc 21:15:02: 2.032/2.032 sample ID có ACK đã committed;
+trong 2.076 ID từng thử gửi có 2.042 committed, 34 chưa xác nhận tại
+thời điểm truy vấn. Một số request có thể đã được lưu nhưng ESP chưa
+nhận ACK. Không diễn giải 2.032/2.032 thành không mất mọi mẫu 5 giây;
+không coi 34 ID chưa xác nhận là tất cả đã mất vĩnh viễn. Outbox không
+còn mục chờ trong snapshot. Thống kê bao gồm các cửa sổ thử nghiệm,
+không dùng nó làm thống kê vận hành tự nhiên hay chứng nhận ổn định.
+
+4. HƯỚNG TIẾP THEO CÓ CƠ SỞ
+
+Giữ 1.5.6 để thu log, không nâng timeout hay đổi radio hàng loạt rồi
+gọi là bản sửa. Nếu tiếp tục phát triển trên đúng một bo/một PC, bước
+có giá trị là bổ sung dấu vết tại ranh giới socket/SDK: lỗi errno,
+thời điểm connect/send/receive và TCP state gắn cùng request ID; đối
+chiếu đồng thời timestamp phía API/NIC. Cần chứng minh điểm nghẽn
+trước khi sửa hoặc thay phiên bản core. Đây là đề xuất chưa triển khai
+trong firmware hiện chạy. Không tự hạ SDK, xóa cấu hình hoặc đổi MAC.
+
+Muốn quy lỗi chính xác radio/driver/phần cứng vẫn cần một đường đối
+chứng độc lập khi có điều kiện; người dùng hiện không có bo/card/LAN
+khác. Báo cáo không yêu cầu mua thiết bị và không giả định kết quả đó.
+
+5. BẰNG CHỨNG
+
+docs/MINIMAL-FIRMWARE-RESULT-2026-11-22.txt
+docs/HOST-RADIO-ARP-CHECK-2026-11-22.txt
+docs/POWER-AND-TRANSPORT-CHECK-2026-11-22.txt
+.build/minimal-lan-check-2026-11-22/run-20261122-201421/
+.build/esp-bg-experiment-2026-11-22/run/
+  analysis.json, wifi-tests/{status.json,cycles.jsonl,serial.jsonl},
+  restore-1.log, restored/status.json
+.build/firmware-fix-2026-11-22-1.5.6/
+  sql-audit.json, active-recording.json, release-manifest.json,
+  after-cable-check/final-host-state.json, serial-longrun-part8/

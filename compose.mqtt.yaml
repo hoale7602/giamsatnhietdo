@@ -1,0 +1,17 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    ports:
+      - "${MQTT_BIND_ADDRESS:-127.0.0.1}:8883:8883"
+      - "127.0.0.1:8884:8883"
+    volumes:
+      - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mqtt/acl:/mosquitto/config/acl:ro
+      - mqtt-credentials:/mosquitto/credentials:ro
+      - mqtt-data:/mosquitto/data
+    restart: unless-stopped
+volumes:
+  mqtt-data:
+  mqtt-credentials:
+    name: thermolink-mqtt-credentials
+    external: true
