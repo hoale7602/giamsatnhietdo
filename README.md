@@ -1,7 +1,9 @@
 # ThermoLink — ESP32, Angular, Spring Boot và SQL Server
 
 Theo dõi nhiệt độ DS18B20 trực tiếp trong mạng LAN. Angular/Spring Boot và
-SQL Server chạy local và lưu cả số đo, lịch sử và cấu hình hệ thống. ESP 1.6.2 dùng HTTPS hoặc MQTT/TLS trong LAN.
+SQL Server chạy local và lưu cả số đo, lịch sử và cấu hình hệ thống. ESP32 dùng HTTPS hoặc MQTT/TLS trong LAN.
+
+[Tải firmware ESP32 1.6.3 và xem hướng dẫn nạp](firmware/esp32/1.6.3/README.md). Bản 1.6.3 đã được kiểm tra tệp, chưa xác nhận khởi động trên bo.
 
 **Cập nhật backend trước khi nạp firmware.** Xem [kết quả triển khai 1.6.2](docs/TRIEN-KHAI-ESP-1.6.2-2026-12-13.md), [cấu hình backend 1.6.0](docs/FIRMWARE-1.6.0.md) và [báo cáo kiểm tra 1.5.10](docs/esp-audit-2026-12-13/README.md).
 
